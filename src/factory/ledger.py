@@ -1,0 +1,194 @@
+"""The ledger's operations. The rules live in the database functions they call."""
+
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from decimal import Decimal
+from typing import Any
+
+import psycopg
+from psycopg import sql
+from psycopg.types.json import Jsonb
+
+
+@dataclass(frozen=True)
+class Draft:
+    """What a proposal would create, or change if the name already exists."""
+
+    kind: str
+    name: str
+    body: dict[str, Any]
+    reason: str
+    source_version_ids: Sequence[int] = ()
+    part_of_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Usage:
+    """What a run consumed. None means the tool did not report it."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+    estimated_cost_usd: Decimal | None = None
+    charged_cost_usd: Decimal | None = None
+    usage_limit_hit: str | None = None
+
+
+@dataclass(frozen=True)
+class NextJob:
+    """The stage a story moves to after a result."""
+
+    stage: str
+    fix_round: int
+
+
+def connect(address: str) -> psycopg.Connection:
+    # Each operation is one database function call, so each commits by itself.
+    return psycopg.connect(address, autocommit=True)
+
+
+def register_entity(connection: psycopg.Connection, kind: str, name: str) -> int:
+    return _call(connection, "register_entity", kind=kind, name=name)
+
+
+def propose(connection: psycopg.Connection, run_id: int, draft: Draft) -> int:
+    return _call(connection, "propose", run_id=run_id, **_draft_arguments(draft))
+
+
+def propose_as_person(
+    connection: psycopg.Connection, person_id: int, draft: Draft
+) -> int:
+    return _call(
+        connection, "propose_as_person", person_id=person_id, **_draft_arguments(draft)
+    )
+
+
+def approve_proposal(
+    connection: psycopg.Connection, proposal_id: int, person_id: int
+) -> int:
+    """Approve a proposal and return the id of the version it created."""
+    return _call(
+        connection, "approve_proposal", proposal_id=proposal_id, person_id=person_id
+    )
+
+
+def reject_proposal(
+    connection: psycopg.Connection, proposal_id: int, person_id: int, reason: str
+) -> None:
+    _call(
+        connection,
+        "reject_proposal",
+        proposal_id=proposal_id,
+        person_id=person_id,
+        reason=reason,
+    )
+
+
+def add_example_outcome(
+    connection: psycopg.Connection, epic_id: int, person_id: int, outcome: str
+) -> int:
+    return _call(
+        connection,
+        "add_example_outcome",
+        epic_id=epic_id,
+        person_id=person_id,
+        outcome=outcome,
+    )
+
+
+def write_note(
+    connection: psycopg.Connection, run_id: int, entity_id: int, body: str
+) -> int:
+    return _call(
+        connection, "write_note", run_id=run_id, entity_id=entity_id, body=body
+    )
+
+
+def claim_job(connection: psycopg.Connection, claimed_by: str) -> int | None:
+    """Claim the oldest queued job. Returns None when nothing is queued."""
+    return _call(connection, "claim_job", claimed_by=claimed_by)
+
+
+def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, Any]:
+    context = _call(connection, "job_context", job_id=job_id)
+    if context is None:
+        raise LookupError(f"Job {job_id} does not exist.")
+    return context
+
+
+def start_run(
+    connection: psycopg.Connection,
+    *,
+    agent_id: int,
+    subject_id: int,
+    stage: str,
+    tool: str,
+    model: str,
+    billing: str,
+    job_id: int | None = None,
+) -> int:
+    """Record that an agent started. Planning runs have a subject but no job."""
+    return _call(
+        connection,
+        "start_run",
+        agent_id=agent_id,
+        subject_id=subject_id,
+        stage=stage,
+        job_id=job_id,
+        tool=tool,
+        model=model,
+        billing=billing,
+    )
+
+
+def finish_run(
+    connection: psycopg.Connection, run_id: int, outcome: str, usage: Usage
+) -> None:
+    _call(connection, "finish_run", run_id=run_id, outcome=outcome, **asdict(usage))
+
+
+def record_result(
+    connection: psycopg.Connection,
+    *,
+    job_id: int,
+    result: str,
+    reason: str,
+    evidence: dict[str, Any],
+    run_id: int | None = None,
+    commit_sha: str | None = None,
+    next_job: NextJob | None = None,
+) -> int | None:
+    """Close a claimed job and return the id of the next one, if there is one."""
+    return _call(
+        connection,
+        "record_result",
+        job_id=job_id,
+        run_id=run_id,
+        result=result,
+        reason=reason,
+        evidence=Jsonb(evidence),
+        commit_sha=commit_sha,
+        next_stage=next_job.stage if next_job else None,
+        next_fix_round=next_job.fix_round if next_job else None,
+    )
+
+
+def _draft_arguments(draft: Draft) -> dict[str, Any]:
+    return {
+        "kind": draft.kind,
+        "name": draft.name,
+        "body": Jsonb(draft.body),
+        "reason": draft.reason,
+        "source_version_ids": list(draft.source_version_ids),
+        "part_of_id": draft.part_of_id,
+    }
+
+
+def _call(connection: psycopg.Connection, function: str, **arguments: Any) -> Any:
+    named = sql.SQL(", ").join(
+        sql.SQL("{} => {}").format(sql.Identifier(f"p_{name}"), sql.Placeholder(name))
+        for name in arguments
+    )
+    query = sql.SQL("select factory.{}({})").format(sql.Identifier(function), named)
+    return connection.execute(query, arguments).fetchone()[0]

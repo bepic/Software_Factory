@@ -1,0 +1,17 @@
+# Two servers, so a test run can never touch the real ledger.
+services:
+  ledger:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: factory
+      POSTGRES_PASSWORD: ${FACTORY_ADMIN_PASSWORD:?set it in .env}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["ledger:/var/lib/postgresql/data"]
+  test-ledger:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: test
+    ports: ["127.0.0.1:5434:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+volumes:
+  ledger:
