@@ -1,0 +1,87 @@
+"""Reads the runner's settings and refuses any it doesn't know."""
+
+import tomllib
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+AGENT_NAMES = ("architect", "test_writer", "lead", "reviewer")
+
+
+class InvalidConfig(Exception):
+    """The settings file is missing something or has something unknown."""
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    """How to start one agent, and what it may change."""
+
+    tool: str
+    model: str
+    billing: str
+    command: list[str]
+    time_limit_seconds: float
+    cost_cap_usd: Decimal
+    # Patterns where * also matches slashes, so "src/*" covers every depth.
+    can_change: list[str]
+    cannot_change: list[str]
+
+
+@dataclass(frozen=True)
+class CommandSettings:
+    """The project's own commands.
+
+    {repository}, {branch} and {base_ref} are filled in. The test command must
+    write a JUnit XML report to {report}, and accept test files as arguments.
+    """
+
+    install: list[str]
+    test: list[str]
+    lint: list[str]
+    open_pull_request: list[str]
+    check_pull_request: list[str]
+    merge: list[str]
+    time_limit_seconds: float
+
+
+@dataclass(frozen=True)
+class Config:
+    runner_name: str
+    repository: Path
+    worktrees: Path
+    base_ref: str
+    max_changed_lines: int
+    uncounted_files: list[str]
+    commands: CommandSettings
+    agents: dict[str, AgentSettings]
+
+
+def load_config(path: Path) -> Config:
+    with path.open("rb") as file:
+        values = tomllib.load(file, parse_float=Decimal)
+    agents = values.get("agents")
+    if not isinstance(agents, dict) or set(agents) != set(AGENT_NAMES):
+        raise InvalidConfig(f"[agents] must name exactly: {', '.join(AGENT_NAMES)}")
+    values["agents"] = {
+        name: _build(AgentSettings, settings, f"agents.{name}")
+        for name, settings in agents.items()
+    }
+    values["commands"] = _build(CommandSettings, values.get("commands"), "commands")
+    for name in ("repository", "worktrees"):
+        if name in values:
+            values[name] = (path.parent / values[name]).resolve()
+    return _build(Config, values, "the settings file")
+
+
+def _build[Settings](
+    settings_type: type[Settings], values: Any, place: str
+) -> Settings:
+    if not isinstance(values, dict):
+        raise InvalidConfig(f"{place} is missing")
+    expected = {field for field in settings_type.__dataclass_fields__}
+    if unknown := values.keys() - expected:
+        raise InvalidConfig(f"{place} has unknown settings: {sorted(unknown)}")
+    if missing := expected - values.keys():
+        raise InvalidConfig(f"{place} is missing settings: {sorted(missing)}")
+    return settings_type(**values)

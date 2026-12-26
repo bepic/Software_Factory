@@ -32,6 +32,7 @@ def set_up_ledger(admin_address: str, logins: LoginAddresses) -> list[str]:
     """Bring the database up to date and return the migrations applied."""
     refuse_shared_logins(logins)
     with psycopg.connect(admin_address) as connection:
+        create_shared_roles(connection, list(logins.by_role()))
         applied = apply_migrations(connection)
         for role, address in logins.by_role().items():
             create_login(connection, role, address)
@@ -43,6 +44,19 @@ def refuse_shared_logins(logins: LoginAddresses) -> None:
     users = [conninfo_to_dict(address)["user"] for address in logins.by_role().values()]
     if len(set(users)) != len(users):
         raise ValueError("The owner, runner and agent each need their own login.")
+
+
+def create_shared_roles(connection: psycopg.Connection, roles: list[str]) -> None:
+    """Create the roles that every ledger on this server shares."""
+    for role in roles:
+        try:
+            with connection.transaction():
+                connection.execute(
+                    sql.SQL("create role {} nologin").format(sql.Identifier(role))
+                )
+        except (psycopg.errors.DuplicateObject, psycopg.errors.UniqueViolation):
+            # It exists, or another ledger's setup created it at the same moment.
+            continue
 
 
 def apply_migrations(connection: psycopg.Connection) -> list[str]:

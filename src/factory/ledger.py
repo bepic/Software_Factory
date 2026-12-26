@@ -1,7 +1,7 @@
 """The ledger's operations. The rules live in the database functions they call."""
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -41,6 +41,19 @@ class NextJob:
 
     stage: str
     fix_round: int
+
+
+@dataclass(frozen=True)
+class Result:
+    """How a job ended, and where the story goes from here."""
+
+    result: str
+    reason: str
+    evidence: dict[str, Any] = field(default_factory=dict)
+    commit_sha: str | None = None
+    next_job: NextJob | None = None
+    stage_if_approved: str | None = None
+    stage_if_declined: str | None = None
 
 
 def connect(address: str) -> psycopg.Connection:
@@ -142,36 +155,85 @@ def start_run(
     )
 
 
+def record_usage(connection: psycopg.Connection, run_id: int, usage: Usage) -> None:
+    """Replace what a run has used so far. The figures are totals, not additions."""
+    _call(connection, "record_usage", run_id=run_id, **asdict(usage))
+
+
 def finish_run(
-    connection: psycopg.Connection, run_id: int, outcome: str, usage: Usage
+    connection: psycopg.Connection,
+    run_id: int,
+    outcome: str,
+    failure_reason: str | None = None,
 ) -> None:
-    _call(connection, "finish_run", run_id=run_id, outcome=outcome, **asdict(usage))
+    _call(
+        connection,
+        "finish_run",
+        run_id=run_id,
+        outcome=outcome,
+        failure_reason=failure_reason,
+    )
 
 
 def record_result(
-    connection: psycopg.Connection,
-    *,
-    job_id: int,
-    result: str,
-    reason: str,
-    evidence: dict[str, Any],
-    run_id: int | None = None,
-    commit_sha: str | None = None,
-    next_job: NextJob | None = None,
+    connection: psycopg.Connection, job_id: int, result: Result, run_id: int | None
 ) -> int | None:
     """Close a claimed job and return the id of the next one, if there is one."""
+    next_job = result.next_job
     return _call(
         connection,
         "record_result",
         job_id=job_id,
         run_id=run_id,
-        result=result,
-        reason=reason,
-        evidence=Jsonb(evidence),
-        commit_sha=commit_sha,
+        result=result.result,
+        reason=result.reason,
+        evidence=Jsonb(result.evidence),
+        commit_sha=result.commit_sha,
         next_stage=next_job.stage if next_job else None,
         next_fix_round=next_job.fix_round if next_job else None,
+        stage_if_approved=result.stage_if_approved,
+        stage_if_declined=result.stage_if_declined,
     )
+
+
+def answer_job(
+    connection: psycopg.Connection,
+    job_id: int,
+    person_id: int,
+    approved: bool,
+    reason: str,
+) -> int | None:
+    """Answer a job that stopped for the owner. Returns the next job, if any."""
+    return _call(
+        connection,
+        "answer_job",
+        job_id=job_id,
+        person_id=person_id,
+        approved=approved,
+        reason=reason,
+    )
+
+
+def hold_runner_name(connection: psycopg.Connection, name: str) -> bool:
+    """Reserve a runner name until this connection closes. False if it is taken."""
+    query = "select pg_try_advisory_lock(hashtext('factory runner'), hashtext(%s))"
+    return connection.execute(query, [name]).fetchone()[0]
+
+
+def requeue_interrupted_jobs(
+    connection: psycopg.Connection, claimed_by: str
+) -> list[int]:
+    """Put back the jobs a stopped runner left claimed. Hold its name first."""
+    return _call(connection, "requeue_interrupted_jobs", claimed_by=claimed_by)
+
+
+def find_entity(connection: psycopg.Connection, kind: str, name: str) -> int:
+    row = connection.execute(
+        "select id from factory.entity where kind = %s and name = %s", [kind, name]
+    ).fetchone()
+    if row is None:
+        raise LookupError(f'The ledger has no {kind} named "{name}".')
+    return row[0]
 
 
 def _draft_arguments(draft: Draft) -> dict[str, Any]:

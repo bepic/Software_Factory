@@ -4,7 +4,7 @@ import psycopg
 import pytest
 
 from factory import ledger
-from factory.ledger import NextJob, Usage
+from factory.ledger import NextJob, Result, Usage
 
 
 def test_approving_a_story_queues_its_first_job(runner, story_id):
@@ -32,11 +32,9 @@ def test_a_result_closes_the_job_and_queues_the_next(runner):
 
     next_id = ledger.record_result(
         runner,
-        job_id=job_id,
-        result="failed",
-        reason="Two tests failed",
-        evidence={"failed": 2},
-        next_job=NextJob("building", 1),
+        job_id,
+        Result("failed", "Two tests failed", next_job=NextJob("building", 1)),
+        run_id=None,
     )
 
     events = runner.execute(
@@ -62,11 +60,9 @@ def test_a_result_that_cannot_queue_its_next_job_changes_nothing(runner):
     with pytest.raises(psycopg.errors.CheckViolation):
         ledger.record_result(
             runner,
-            job_id=job_id,
-            result="passed",
-            reason="Fine",
-            evidence={},
-            next_job=NextJob("no such stage", 0),
+            job_id,
+            Result("passed", "Fine", next_job=NextJob("no such stage", 0)),
+            run_id=None,
         )
 
     state = runner.execute("select state from factory.job where id = %s", [job_id])
@@ -76,11 +72,10 @@ def test_a_result_that_cannot_queue_its_next_job_changes_nothing(runner):
 @pytest.mark.usefixtures("story_id")
 def test_a_result_is_recorded_only_once(runner):
     job_id = ledger.claim_job(runner, "session one")
-    result = dict(job_id=job_id, result="passed", reason="Fine", evidence={})
-    ledger.record_result(runner, **result)
+    ledger.record_result(runner, job_id, Result("passed", "Fine"), run_id=None)
 
     with pytest.raises(psycopg.errors.RaiseException, match="is not claimed"):
-        ledger.record_result(runner, **result)
+        ledger.record_result(runner, job_id, Result("passed", "Fine"), run_id=None)
 
 
 def test_a_run_stores_its_usage_and_notes(runner, agent, story_id, architect_id):
@@ -99,7 +94,8 @@ def test_a_run_stores_its_usage_and_notes(runner, agent, story_id, architect_id)
     usage = Usage(
         input_tokens=1200, output_tokens=80, charged_cost_usd=Decimal("0.0125")
     )
-    ledger.finish_run(runner, run_id, "succeeded", usage)
+    ledger.record_usage(runner, run_id, usage)
+    ledger.finish_run(runner, run_id, "succeeded")
 
     stored = runner.execute(
         "select outcome, input_tokens, cache_read_tokens, charged_cost_usd "
@@ -113,14 +109,58 @@ def test_a_run_stores_its_usage_and_notes(runner, agent, story_id, architect_id)
 
 def test_a_subscription_run_cannot_record_a_charge(runner, planning_run_id):
     with pytest.raises(psycopg.errors.CheckViolation):
-        ledger.finish_run(
-            runner, planning_run_id, "succeeded", Usage(charged_cost_usd=Decimal(1))
-        )
+        ledger.record_usage(runner, planning_run_id, Usage(charged_cost_usd=Decimal(1)))
 
 
 def test_a_finished_run_cannot_propose(runner, agent, planning_run_id):
-    ledger.finish_run(runner, planning_run_id, "killed", Usage())
+    ledger.finish_run(runner, planning_run_id, "killed")
     draft = ledger.Draft("decision", "Late", {"text": "Too late"}, "Late")
 
     with pytest.raises(psycopg.errors.RaiseException, match="is not running"):
         ledger.propose(agent, planning_run_id, draft)
+
+
+@pytest.mark.usefixtures("story_id")
+@pytest.mark.parametrize(
+    ("approved", "next_stage"), [(True, "merging"), (False, "building")]
+)
+def test_the_owners_answer_decides_the_next_stage(
+    runner, owner, person_id, approved, next_stage
+):
+    job_id = ledger.claim_job(runner, "session one")
+    waiting = Result(
+        "waiting_on_owner",
+        "Ready to demo",
+        stage_if_approved="merging",
+        stage_if_declined="building",
+    )
+    ledger.record_result(runner, job_id, waiting, run_id=None)
+    assert ledger.claim_job(runner, "session one") is None
+
+    next_id = ledger.answer_job(owner, job_id, person_id, approved, "I looked at it")
+
+    context = ledger.read_job_context(runner, next_id)
+    assert context["stage"] == next_stage
+    assert context["verdicts"][-1]["from_owner"]
+    assert context["verdicts"][-1]["reason"] == "I looked at it"
+
+
+def test_a_job_context_includes_the_goal_above_the_story(owner, runner, person_id):
+    parent_id = None
+    bodies = {
+        "goal": {"text": "See everything in a minute"},
+        "epic": {"text": "Track decisions"},
+        "story": {"criteria": ["a"], "demoable": False, "before": "b", "after": "c"},
+    }
+    for kind, body in bodies.items():
+        draft = ledger.Draft(kind, f"The {kind}", body, "Test", part_of_id=parent_id)
+        proposal_id = ledger.propose_as_person(owner, person_id, draft)
+        ledger.approve_proposal(owner, proposal_id, person_id)
+        parent_id = ledger.find_entity(owner, kind, f"The {kind}")
+
+    context = ledger.read_job_context(runner, ledger.claim_job(runner, "session one"))
+
+    assert [(parent["kind"], parent["body"]) for parent in context["part_of"]] == [
+        ("epic", bodies["epic"]),
+        ("goal", bodies["goal"]),
+    ]
