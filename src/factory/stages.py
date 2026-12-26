@@ -1,0 +1,235 @@
+"""What happens in each stage of a story. Agents do the work, this code judges it."""
+
+from collections.abc import Callable
+
+from factory.agent_runs import ask_agent
+from factory.checks import (
+    install,
+    run_github_command,
+    run_project_command,
+    run_tests,
+)
+from factory.ledger import NextJob, Result
+from factory.reports import (
+    UnreadableReport,
+    explain_bad_first_failure,
+    list_broken,
+)
+from factory.step import CannotContinue, Step, ask_owner, block, send_back
+from factory.workspace import contains_commit
+
+
+def check_architecture(step: Step) -> Result:
+    answer = ask_agent(step, "architect").answer
+    if answer.verdict != "passed":
+        return ask_owner(step, answer.reason, answer.problems)
+    return Result(
+        "passed",
+        answer.reason,
+        commit_sha=step.start_commit,
+        next_job=NextJob("test_writing", 0),
+    )
+
+
+def write_tests(step: Step) -> Result:
+    already_passing = _confirm_existing_tests_pass(step)
+    work = ask_agent(step, "test_writer")
+    if work.answer.verdict != "passed":
+        return ask_owner(step, work.answer.reason, work.answer.problems)
+    if not work.changes:
+        return _reject_tests(step, ["No test was written"])
+    commit = step.workspace.commit(f"Test: {step.context['story_name']}")
+    locked = step.workspace.hash_files(work.changes)
+    try:
+        _, cases = run_tests(step, list(locked))
+    except UnreadableReport as problem:
+        return _reject_tests(step, [str(problem)])
+    problems = explain_bad_first_failure(cases, already_passing) + _lint(step)
+    if problems:
+        return _reject_tests(step, problems)
+    return Result(
+        "passed",
+        "The new tests fail because the behavior is missing",
+        evidence={
+            "locked_tests": locked,
+            "must_pass": sorted({case.name for case in cases}),
+        },
+        commit_sha=commit,
+        next_job=NextJob("building", 0),
+    )
+
+
+def build(step: Step) -> Result:
+    work = ask_agent(step, "lead")
+    if work.answer.verdict != "passed":
+        return ask_owner(step, work.answer.reason, work.answer.problems)
+    if not work.changes:
+        return send_back(
+            step, "building", "The lead changed nothing", [], step.start_commit
+        )
+    commit = step.workspace.commit(f"Build: {step.context['story_name']}")
+    problems = _find_build_problems(step)
+    if problems:
+        return send_back(
+            step, "building", "The build doesn't pass its checks", problems, commit
+        )
+    config = step.config
+    changed_lines = step.workspace.count_changed_lines(
+        config.base_ref, config.uncounted_files
+    )
+    evidence = {"changed_lines": changed_lines}
+    asked_before = step.find_evidence("asked_about_size")
+    if changed_lines > config.max_changed_lines and not asked_before:
+        return Result(
+            "waiting_on_owner",
+            f"The change is {changed_lines} lines. Approve to keep it as one story, "
+            "or decline to end the story here and split it.",
+            evidence=evidence | {"asked_about_size": True},
+            commit_sha=commit,
+            stage_if_approved="reviewing",
+        )
+    return Result(
+        "passed",
+        "All tests and the linter pass",
+        evidence=evidence,
+        commit_sha=commit,
+        next_job=NextJob("reviewing", step.fix_round),
+    )
+
+
+def review(step: Step) -> Result:
+    diff = step.workspace.diff(step.config.base_ref)
+    answer = ask_agent(step, "reviewer", diff=diff).answer
+    if answer.verdict == "ask_owner":
+        return ask_owner(step, answer.reason, answer.problems)
+    if answer.verdict == "failed":
+        return send_back(
+            step, "building", answer.reason, answer.problems, step.start_commit
+        )
+    return Result(
+        "passed",
+        answer.reason,
+        commit_sha=step.start_commit,
+        next_job=NextJob("demo", step.fix_round),
+    )
+
+
+def prepare_demo(step: Step) -> Result:
+    commands = step.config.commands
+    opened = run_github_command(step, commands.open_pull_request)
+    if opened.exit_code != 0:
+        raise CannotContinue(f"Opening the pull request failed: {opened.output}")
+    checked = run_github_command(step, commands.check_pull_request)
+    if checked.exit_code != 0:
+        return send_back(
+            step,
+            "building",
+            "The pull request's checks failed",
+            [checked.output],
+            step.start_commit,
+        )
+    story = step.context["story"]
+    evidence = {"before": story["before"], "after": story["after"]}
+    if story["demoable"]:
+        return Result(
+            "waiting_on_owner",
+            "Ready to demo. Approve to merge, or decline to send it back.",
+            evidence=evidence,
+            commit_sha=step.start_commit,
+            stage_if_approved="merging",
+            stage_if_declined="building",
+        )
+    return Result(
+        "passed",
+        "Nothing to demo, so it can merge",
+        evidence=evidence,
+        commit_sha=step.start_commit,
+        next_job=NextJob("merging", step.fix_round),
+    )
+
+
+def merge(step: Step) -> Result:
+    repository, base_ref = step.config.repository, step.config.base_ref
+    # A runner killed right after merging comes back here with nothing to do.
+    if not contains_commit(repository, base_ref, step.start_commit):
+        merged = run_github_command(step, step.config.commands.merge)
+        if merged.exit_code != 0:
+            raise CannotContinue(f"Merging failed: {merged.output}")
+        if not contains_commit(repository, base_ref, step.start_commit):
+            raise CannotContinue(f"The merge command didn't merge into {base_ref}")
+    return Result(
+        "passed",
+        f"Merged into {base_ref}",
+        commit_sha=step.start_commit,
+        next_job=NextJob("architecture_record", 0),
+    )
+
+
+def record_architecture(step: Step) -> Result:
+    answer = ask_agent(step, "architect").answer
+    if answer.verdict != "passed":
+        return ask_owner(step, answer.reason, answer.problems)
+    step.workspace.remove()
+    return Result("passed", answer.reason, commit_sha=step.start_commit)
+
+
+STAGES: dict[str, Callable[[Step], Result]] = {
+    "architecture_check": check_architecture,
+    "test_writing": write_tests,
+    "building": build,
+    "reviewing": review,
+    "demo": prepare_demo,
+    "merging": merge,
+    "architecture_record": record_architecture,
+}
+
+
+def answer_rejected_run(step: Step, reason: str) -> Result:
+    """Count a rejected run as a round. Agents that only read have no rounds."""
+    if step.stage in ("test_writing", "building"):
+        return send_back(step, step.stage, reason, [], step.start_commit)
+    return block(step, reason)
+
+
+def _reject_tests(step: Step, problems: list[str]) -> Result:
+    return send_back(
+        step,
+        "test_writing",
+        "The new tests don't prove the behavior is missing",
+        problems,
+        step.start_commit,
+    )
+
+
+def _confirm_existing_tests_pass(step: Step) -> set[str]:
+    try:
+        result, cases = run_tests(step, [])
+    except UnreadableReport as problem:
+        raise CannotContinue(f"The existing tests did not run: {problem}") from problem
+    # Test tools report an error when a new project has no tests yet.
+    if list_broken(cases) or (cases and result.exit_code != 0):
+        raise CannotContinue(f"Existing tests fail before work starts: {result.output}")
+    return {case.name for case in cases if case.outcome == "passed"}
+
+
+def _find_build_problems(step: Step) -> list[str]:
+    locked = step.find_evidence("locked_tests")
+    if step.workspace.hash_files(list(locked)) != locked:
+        return ["A locked test was changed"]
+    try:
+        install(step)
+        result, cases = run_tests(step, [])
+    except (CannotContinue, UnreadableReport) as problem:
+        return [str(problem)]
+    problems = list_broken(cases)
+    passed = {case.name for case in cases if case.outcome == "passed"}
+    missing = set(step.find_evidence("must_pass")) - passed
+    problems += [f"{name} must pass and did not" for name in sorted(missing)]
+    if result.exit_code != 0 and not problems:
+        problems.append(f"The test command failed: {result.output}")
+    return problems + _lint(step)
+
+
+def _lint(step: Step) -> list[str]:
+    result = run_project_command(step, step.config.commands.lint)
+    return [] if result.exit_code == 0 else [f"The linter failed: {result.output}"]

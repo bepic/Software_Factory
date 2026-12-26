@@ -1,0 +1,99 @@
+"""Runs the agent for a step and rejects work it wasn't allowed to do."""
+
+from dataclasses import dataclass
+from functools import partial
+from typing import Any
+
+from factory import ledger
+from factory.config import AgentSettings
+from factory.processes import (
+    GITHUB_SECRETS,
+    LEDGER_SECRETS,
+    AgentCommand,
+    Answer,
+    LimitReached,
+    UnusableAnswer,
+    environment_without,
+    run_agent,
+)
+from factory.step import RunRejected, Step
+from factory.workspace import LeftBranch, matches_any
+
+ANSWER_ATTEMPTS = 2
+
+
+@dataclass(frozen=True)
+class Work:
+    """What an agent left behind."""
+
+    answer: Answer
+    changes: list[str]
+
+
+def ask_agent(step: Step, agent_name: str, **details: Any) -> Work:
+    """Run an agent, giving it a second try if its answer makes no sense."""
+    for attempt in range(1, ANSWER_ATTEMPTS + 1):
+        try:
+            return _run_once(step, agent_name, step.context | details)
+        except UnusableAnswer:
+            if attempt == ANSWER_ATTEMPTS:
+                raise
+            step.workspace.reset(step.start_commit)
+    raise AssertionError("The last attempt either returns or raises.")
+
+
+def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
+    settings = step.config.agents[agent_name]
+    step.run_id = ledger.start_run(
+        step.connection,
+        agent_id=ledger.find_entity(step.connection, "agent", agent_name),
+        subject_id=step.story_id,
+        stage=step.stage,
+        job_id=step.job_id,
+        tool=settings.tool,
+        model=settings.model,
+        billing=settings.billing,
+    )
+    try:
+        answer = run_agent(
+            _describe_command(step, settings),
+            task,
+            partial(ledger.record_usage, step.connection, step.run_id),
+        )
+        changes = step.workspace.list_changes(step.start_commit)
+        _refuse_forbidden_changes(changes, settings)
+    except LimitReached as problem:
+        ledger.finish_run(step.connection, step.run_id, "killed", str(problem))
+        raise RunRejected(str(problem)) from problem
+    except (RunRejected, LeftBranch) as problem:
+        ledger.finish_run(step.connection, step.run_id, "failed", str(problem))
+        raise RunRejected(str(problem)) from problem
+    except UnusableAnswer as problem:
+        ledger.finish_run(step.connection, step.run_id, "failed", str(problem))
+        raise
+    ledger.finish_run(step.connection, step.run_id, "succeeded")
+    return Work(answer, changes)
+
+
+def _describe_command(step: Step, settings: AgentSettings) -> AgentCommand:
+    environment = environment_without(*LEDGER_SECRETS, *GITHUB_SECRETS)
+    environment["FACTORY_RUN_ID"] = str(step.run_id)
+    return AgentCommand(
+        command=settings.command,
+        directory=step.workspace.path,
+        environment=environment,
+        time_limit_seconds=settings.time_limit_seconds,
+        cost_cap_usd=settings.cost_cap_usd,
+        process_file=step.workspace.process_file,
+    )
+
+
+def _refuse_forbidden_changes(changes: list[str], settings: AgentSettings) -> None:
+    forbidden = [
+        path
+        for path in changes
+        if not matches_any(path, settings.can_change)
+        or matches_any(path, settings.cannot_change)
+    ]
+    if forbidden:
+        raise RunRejected(f"Changed files it may not change: {', '.join(forbidden)}")

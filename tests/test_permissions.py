@@ -12,6 +12,7 @@ from factory.migrate import (
 ALLOWED = {
     "factory_owner": {
         "add_example_outcome",
+        "answer_job",
         "approve_proposal",
         "job_context",
         "propose_as_person",
@@ -23,6 +24,8 @@ ALLOWED = {
         "finish_run",
         "job_context",
         "record_result",
+        "record_usage",
+        "requeue_interrupted_jobs",
         "start_run",
     },
     "factory_agent": {"job_context", "propose", "write_note"},
@@ -82,7 +85,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
     first = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
     second = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
 
-    assert first == ["0001_ledger.sql"]
+    assert first == ["0001_ledger.sql", "0002_runner.sql"]
     assert second == []
 
 

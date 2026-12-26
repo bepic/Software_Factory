@@ -13,10 +13,17 @@ docker compose up -d --wait
 uv run --env-file .env factory migrate
 ```
 
+## Run
+
+`factory run --config factory.toml` does every queued job, then stops. If it is
+killed, run it again and it carries on. The settings are described in
+`src/factory/config.py`. There is no example file yet, because the real agents
+arrive in the next slice.
+
 ## Test
 
 ```sh
-uv run pytest
+uv run pytest -n auto
 uv run ruff check && uv run ruff format --check
 ```
 
