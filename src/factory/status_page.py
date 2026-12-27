@@ -179,8 +179,7 @@ def _show_drift(flag: dict[str, Any]) -> str:
         flag["name"] or "Git",
         f"doesn't match git, found {_show_time(flag['found_at'])}",
         # A branch that belongs to no story has no path.
-        (_show_path(flag) if flag["name"] else "")
-        + f"<p>{escape(flag['detail'])}</p>",
+        (_show_path(flag) if flag["name"] else "") + f"<p>{escape(flag['detail'])}</p>",
     )
 
 
