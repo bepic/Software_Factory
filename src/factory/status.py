@@ -18,6 +18,7 @@ Rows = list[dict[str, Any]]
 class Status:
     viewed_at: datetime | None
     runner_is_on: bool
+    approved_work: Rows
     proposals: Rows
     examples_to_confirm: Rows
     stopped_jobs: Rows
@@ -47,6 +48,7 @@ def read_status(connection: psycopg.Connection) -> Status:
         return Status(
             viewed_at=viewed_at,
             runner_is_on=read_rows(connection, RUNNER_IS_ON)[0]["is_on"],
+            approved_work=read_rows(connection, APPROVED_WORK),
             proposals=read_rows(connection, PROPOSALS),
             examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),
             stopped_jobs=stopped_jobs,
@@ -84,6 +86,26 @@ select exists (
                         where datname = current_database())
         and classid = (hashtext('factory runner')::bigint & 4294967295)::oid
 ) as is_on
+"""
+
+# Goals, efforts and stories with their newest text and parent. An entity is created
+# when it is first approved, so the order of the ids is the order of approval.
+# A queued story is blocked while it has a flag, as in DRIFT.
+APPROVED_WORK = """
+select entity.id, entity.kind, entity.name, version.body,
+    parent.to_entity_id as parent_id, story.stage, story.finished, story.merged,
+    case when story.state = 'queued' and exists (
+        select from factory.drift_flag flag
+        where flag.story_id = entity.id and flag.resolved_at is null
+    ) then 'blocked' else story.state end as state
+from factory.entity
+join lateral (select id, body from factory.entity_version
+              where entity_id = entity.id
+              order by number desc limit 1) version on true
+left join factory.link parent
+    on parent.from_version_id = version.id and parent.kind = 'part_of'
+left join factory.story_state story on story.story_id = entity.id
+where entity.kind in ('goal', 'epic', 'story') order by entity.id
 """
 
 PROPOSALS = """
