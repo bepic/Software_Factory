@@ -97,7 +97,7 @@ cannot_change = ["tests/acceptance/*", "*conftest.py", "*ruff.toml", "*pytest.in
 [agents.reviewer]
 tool = "opencode"
 # Copilot retires models often. `opencode models github-copilot` lists yours.
-model = "github-copilot/gemini-4-argon"
+model = "github-copilot/gemini-4-carbon"
 billing = "token_billed"
 sign_in = "OPENCODE_AUTH_CONTENT"
 command = [
