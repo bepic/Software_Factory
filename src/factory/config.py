@@ -47,6 +47,7 @@ class CommandSettings:
     install: list[str]
     test: list[str]
     lint: list[str]
+    check_format: list[str]
     warn_about_sizes: list[str]
     open_pull_request: list[str]
     check_pull_request: list[str]
