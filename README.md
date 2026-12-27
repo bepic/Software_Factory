@@ -13,12 +13,27 @@ docker compose up -d --wait
 uv run --env-file .env factory migrate
 ```
 
+Add yourself and a workstream, which is what costs are counted towards:
+
+```sh
+uv run --env-file .env factory register person "Your name"
+uv run --env-file .env factory register workstream "Factory"
+```
+
+The agents run in [Claude Code](https://code.claude.com/docs) and
+[opencode](https://opencode.ai/docs). Install both, then sign in once with
+`claude` and `opencode auth login`.
+
 ## Run
 
-`factory run --config factory.toml` does every queued job, then stops. If it is
-killed, run it again and it carries on. The settings are described in
-`src/factory/config.py`. There is no example file yet, because the real agents
-arrive in the next slice.
+```sh
+uv run --env-file .env factory plan "Factory"   # talk to the planner
+uv run --env-file .env factory run              # do every queued job, then stop
+```
+
+If `factory run` is killed, run it again and it carries on. The agents, their
+models and their limits are in `factory.toml`, and their instructions are in
+`agents/`.
 
 ## Test
 

@@ -24,6 +24,7 @@ ALLOWED = {
         "finish_run",
         "job_context",
         "record_result",
+        "record_tool_call",
         "record_usage",
         "requeue_interrupted_jobs",
         "start_run",
@@ -85,7 +86,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
     first = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
     second = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
 
-    assert first == ["0001_ledger.sql", "0002_runner.sql"]
+    assert first == ["0001_ledger.sql", "0002_runner.sql", "0003_agents.sql"]
     assert second == []
 
 

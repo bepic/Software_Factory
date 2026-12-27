@@ -127,10 +127,10 @@ class Factory:
         ledger.answer_job(self.owner, job["id"], self.person_id, approved, reason)
 
     def list_jobs(self) -> list[dict]:
-        return self._read("select * from factory.job order by id")
+        return self.read("select * from factory.job order by id")
 
     def list_runs(self) -> list[dict]:
-        return self._read("select * from factory.run order by id")
+        return self.read("select * from factory.run order by id")
 
     def list_stages(self) -> list[tuple]:
         return [
@@ -138,22 +138,20 @@ class Factory:
         ]
 
     def last_verdict(self) -> dict:
-        return self._read("select * from factory.verdict order by id")[-1]
+        return self.read("select * from factory.verdict order by id")[-1]
 
     def list_tasks(self, stage) -> list[dict]:
         lines = (self.folder / "tasks.jsonl").read_text().splitlines()
         entries = [json.loads(line) for line in lines]
-        return [entry for entry in entries if entry["task"]["stage"] == stage]
+        return [entry for entry in entries if entry["stage"] == stage]
 
-    def _read(self, query) -> list[dict]:
+    def read(self, query) -> list[dict]:
         with self.runner.cursor(row_factory=dict_row) as cursor:
             return cursor.execute(query).fetchall()
 
 
 @pytest.fixture
 def factory(tmp_path, runner, owner, person_id):
-    for name in AGENT_NAMES:
-        ledger.register_entity(owner, "agent", name)
     return Factory(tmp_path, runner, owner, person_id)
 
 
@@ -388,9 +386,20 @@ def test_a_run_over_its_cost_cap_is_killed_and_its_cost_kept(story):
     assert ("building", 0, "failed") in story.list_stages()
 
 
+def test_tool_calls_are_stored_with_their_run(story):
+    call = {"tool": "Read", "target": "a.py", "result_characters": 9, "failed": False}
+    passed = {"verdict": "passed", "reason": "Fine", "problems": []}
+    story.run(architecture_check=[{"say": [{"tool_call": call}, {"answer": passed}]}])
+
+    [stored] = story.read("select * from factory.tool_call")
+    assert stored["run_id"] == story.list_runs()[0]["id"]
+    assert call.items() <= stored.items()
+
+
 @pytest.mark.parametrize(
     "bad",
     [
+        {"say": [{"tool_call": {"tool": "Read"}}]},
         {"say": ["not json"]},
         {"say": [{"thought": "hm"}]},
         {"say": [{"answer": {"verdict": "maybe", "reason": "x", "problems": []}}]},

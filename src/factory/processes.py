@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any
 
-from factory.ledger import Usage
+from factory.ledger import ToolCall, Usage
 
 OUTPUT_KEPT = 4000
 SECONDS_TO_EXIT = 10
@@ -54,6 +54,14 @@ class Answer:
     verdict: str
     reason: str
     problems: list[str]
+
+
+@dataclass(frozen=True)
+class Listener:
+    """Where an agent's usage and tool calls go while it runs."""
+
+    on_usage: Callable[[Usage], None]
+    on_tool_call: Callable[[ToolCall], None]
 
 
 @dataclass(frozen=True)
@@ -105,14 +113,17 @@ def run_command(
         return CommandResult(exit_code, _read_end(output) + note)
 
 
-def run_agent(
-    agent: AgentCommand, task: dict[str, Any], on_usage: Callable[[Usage], None]
-) -> Answer:
+def run_agent[Reply](
+    agent: AgentCommand,
+    task: dict[str, Any],
+    parse_answer: Callable[[Any], Reply],
+    listener: Listener,
+) -> Reply:
     """Run an agent and return its answer.
 
     The agent reads its task as JSON from standard input. It writes one JSON
-    object per line: any number of {"usage": {...}} with its totals so far, then
-    one {"answer": {...}}.
+    object per line: any number of {"usage": {...}} with its totals so far and
+    {"tool_call": {...}} for each finished call, then one {"answer": {...}}.
     """
     with tempfile.TemporaryFile() as task_file, tempfile.TemporaryFile() as errors:
         task_file.write(json.dumps(task).encode())
@@ -134,7 +145,9 @@ def run_agent(
                 json.dumps({"id": process.pid, "started": _start_time(process.pid)})
             )
             with _time_limit(process, agent.time_limit_seconds) as timed_out:
-                answer = _read_answer(process.stdout, agent.cost_cap_usd, on_usage)
+                answer = _read_answer(
+                    process.stdout, agent.cost_cap_usd, parse_answer, listener
+                )
                 exit_code = _wait_for_exit(process) if answer else process.wait()
             if timed_out.is_set() and answer is None:
                 raise LimitReached(f"Stopped after {agent.time_limit_seconds} seconds")
@@ -168,7 +181,7 @@ def stop_leftover_agent(process_file: Path) -> None:
     process_file.unlink()
 
 
-def parse_answer(value: Any) -> Answer:
+def parse_verdict(value: Any) -> Answer:
     if not isinstance(value, dict) or value.keys() != {"verdict", "reason", "problems"}:
         raise UnusableAnswer(f"Unknown answer: {value}")
     problems = value["problems"]
@@ -206,9 +219,12 @@ def _parse_amount(name: str, value: Any) -> Any:
     raise UnusableAnswer(f"Unknown usage: {name} is {value!r}")
 
 
-def _read_answer(
-    lines: IO[bytes], cost_cap_usd: Decimal, on_usage: Callable[[Usage], None]
-) -> Answer | None:
+def _read_answer[Reply](
+    lines: IO[bytes],
+    cost_cap_usd: Decimal,
+    parse_answer: Callable[[Any], Reply],
+    listener: Listener,
+) -> Reply | None:
     for line in lines:
         try:
             event = json.loads(line)
@@ -217,21 +233,36 @@ def _read_answer(
         match event:
             case {"answer": answer, **others} if not others:
                 return parse_answer(answer)
+            case {"tool_call": call, **others} if not others:
+                listener.on_tool_call(_parse_tool_call(call))
             case {"usage": value, **others} if not others:
                 usage = parse_usage(value)
-                on_usage(usage)
+                listener.on_usage(usage)
                 _refuse_overspending(usage, cost_cap_usd)
             case _:
                 raise UnusableAnswer(f"Unknown event: {line[:200]!r}")
     return None
 
 
+def _parse_tool_call(value: Any) -> ToolCall:
+    match value:
+        case {
+            "tool": str(tool),
+            "target": str(target),
+            "result_characters": int(size),
+            "failed": bool(failed),
+            **others,
+        } if tool and size >= 0 and not others:
+            return ToolCall(tool, target.replace("\0", ""), size, failed)
+    raise UnusableAnswer(f"Unknown tool call: {value}")
+
+
 def _refuse_overspending(usage: Usage, cost_cap_usd: Decimal) -> None:
     cost = usage.charged_cost_usd
     if cost is None:
         cost = usage.estimated_cost_usd
-    if cost is not None and cost > cost_cap_usd:
-        raise LimitReached(f"Spent ${cost}, over the cap of ${cost_cap_usd}")
+    if cost is not None and cost >= cost_cap_usd:
+        raise LimitReached(f"Spent ${cost}, which reaches the cap of ${cost_cap_usd}")
 
 
 @contextmanager

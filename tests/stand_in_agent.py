@@ -18,11 +18,16 @@ def main() -> None:
     folder = Path(sys.argv[1])
     task = json.load(sys.stdin)
     log = folder / "tasks.jsonl"
-    stage = task["stage"]
+    stage = task.get("stage", "planning")
     earlier = log.read_text().splitlines() if log.exists() else []
-    turn = sum(json.loads(line)["task"]["stage"] == stage for line in earlier)
+    turn = sum(json.loads(line)["stage"] == stage for line in earlier)
     with log.open("a") as file:
-        entry = {"task": task, "environment": sorted(os.environ), "id": os.getpid()}
+        entry = {
+            "stage": stage,
+            "task": task,
+            "environment": sorted(os.environ),
+            "id": os.getpid(),
+        }
         file.write(json.dumps(entry) + "\n")
     turns = json.loads((folder / "script.json").read_text()).get(stage, [])
     act(turns[turn] if turn < len(turns) else {})

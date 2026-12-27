@@ -1,12 +1,12 @@
 """Reads the runner's settings and refuses any it doesn't know."""
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-AGENT_NAMES = ("architect", "test_writer", "lead", "reviewer")
+AGENT_NAMES = ("planner", "architect", "test_writer", "lead", "reviewer")
 
 
 class InvalidConfig(Exception):
@@ -15,7 +15,10 @@ class InvalidConfig(Exception):
 
 @dataclass(frozen=True)
 class AgentSettings:
-    """How to start one agent, and what it may change."""
+    """How to start one agent, and what it may change.
+
+    {model}, {cost_cap_usd} and {settings_folder} are filled in in the command.
+    """
 
     tool: str
     model: str
@@ -64,7 +67,9 @@ def load_config(path: Path) -> Config:
     if not isinstance(agents, dict) or set(agents) != set(AGENT_NAMES):
         raise InvalidConfig(f"[agents] must name exactly: {', '.join(AGENT_NAMES)}")
     values["agents"] = {
-        name: _build(AgentSettings, settings, f"agents.{name}")
+        name: _fill_in(
+            _build(AgentSettings, settings, f"agents.{name}"), path.resolve().parent
+        )
         for name, settings in agents.items()
     }
     values["commands"] = _build(CommandSettings, values.get("commands"), "commands")
@@ -72,6 +77,16 @@ def load_config(path: Path) -> Config:
         if name in values:
             values[name] = (path.parent / values[name]).resolve()
     return _build(Config, values, "the settings file")
+
+
+def _fill_in(settings: AgentSettings, folder: Path) -> AgentSettings:
+    command = [
+        part.replace("{model}", settings.model)
+        .replace("{cost_cap_usd}", str(settings.cost_cap_usd))
+        .replace("{settings_folder}", str(folder))
+        for part in settings.command
+    ]
+    return replace(settings, command=command)
 
 
 def _build[Settings](
