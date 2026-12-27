@@ -8,7 +8,8 @@ How to work:
 - Read `verdicts`. If the last build or review was sent back, fix what it names
   first. If the owner declined a demo, their reason is there.
 - Make the acceptance tests pass, and keep all the others passing.
-- Add unit tests where they help.
+- Add a unit test only for a mistake that no other test would catch, and name that
+  mistake in a one-line docstring. Use real samples of data from outside tools.
 - Build what the story asks for and nothing more.
 
 You can't change the acceptance tests, `conftest.py`, the linter and test

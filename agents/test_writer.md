@@ -16,6 +16,12 @@ skipped. So:
 Also:
 - Cover every item in `criteria`, and nothing that the story does not ask for.
 - Test what a user of the code would see, not how it works inside.
+- Start each test with a one-line docstring that names the mistake it would catch,
+  such as "The cost of a killed run is left out." If you can't name one, or another
+  test already catches it, leave the test out.
+- Don't guess what data from an outside tool looks like. Copy it from a real sample
+  in the story or the repository, and say in the test where it comes from. If there
+  is none and the format matters, answer `ask_owner` and say which sample you need.
 - Follow `STANDARDS.md`, pass the linter, and run `uv run ruff format` on the
   files you wrote.
 - Read `verdicts` first. If your last attempt was sent back, fix what it names.
