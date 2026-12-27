@@ -239,8 +239,16 @@ def _show_attempt(number: int, attempt: dict[str, Any]) -> str:
         f'<div class="attempt"><b>Attempt {number}: {ENDINGS[attempt["result"]]}</b> '
         f'<span class="soft">· {" · ".join(facts)}</span>'
         f"<p>{escape(attempt['reason'])}</p>"
-        f"{_show_problems(attempt['problems'])}{_show_answer(attempt)}</div>"
+        f"{_show_problems(attempt['problems'])}{_show_explanation(attempt)}"
+        f"{_show_answer(attempt)}</div>"
     )
+
+
+def _show_explanation(attempt: dict[str, Any]) -> str:
+    if not attempt["explanation"]:
+        return ""
+    author = _tidy(attempt["agent"]).lower()
+    return f"<p><b>The {author}'s explanation:</b> {escape(attempt['explanation'])}</p>"
 
 
 def _list_costs(attempt: dict[str, Any]) -> list[str]:

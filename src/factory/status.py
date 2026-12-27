@@ -174,6 +174,7 @@ where state.finished order by event.happened_at desc limit %s
 ATTEMPTS = """
 select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     coalesce(verdict.evidence -> 'problems', '[]') as problems,
+    verdict.explanation, agent.name as agent,
     verdict.recorded_at - (
         select min(happened_at) from factory.job_event
         where job_id = job.id and to_state = 'claimed'
@@ -182,6 +183,8 @@ select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     cost.subscription_usd, cost.charged_usd
 from factory.job
 join factory.verdict on verdict.job_id = job.id and verdict.given_by_id is null
+left join factory.run on run.id = verdict.run_id
+left join factory.entity agent on agent.id = run.agent_id
 left join factory.verdict answer
     on answer.job_id = job.id and answer.given_by_id is not null
 cross join lateral (

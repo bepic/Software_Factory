@@ -145,6 +145,15 @@ def test_what_an_attempt_recorded_cannot_add_markup(story):
     assert opened.count("&lt;img src=x&gt;") == 3
 
 
+def test_an_explanation_cannot_add_markup(story):
+    story.run(building=[WRITE_CODE | say("passed", "<img src=x>")])
+    write_status_page(story.runner, story.config.status_page)
+
+    page = story.config.status_page.read_text()
+    assert "<img" not in page
+    assert "The lead's explanation:</b> &lt;img src=x&gt;" in page
+
+
 @pytest.mark.parametrize(
     ("seconds", "shown"),
     [
