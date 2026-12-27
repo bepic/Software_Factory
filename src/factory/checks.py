@@ -1,19 +1,25 @@
 """Runs the project's own commands, mostly in a workspace."""
 
+import shutil
 import tempfile
 from pathlib import Path
 
 from factory.config import Config
 from factory.processes import (
-    GITHUB_SECRETS,
+    AGENT_SIGN_INS,
     LEDGER_SECRETS,
     CommandResult,
+    environment_for_agents,
     environment_without,
     run_command,
 )
 from factory.reports import TestCase, UnreadableReport, read_report
 from factory.step import CannotContinue
 from factory.workspace import Workspace
+
+
+def open_workspace(config: Config, name: str) -> Workspace:
+    return Workspace(config.repository, config.worktrees, name, config.agent_user)
 
 
 def run_project_command(
@@ -23,8 +29,9 @@ def run_project_command(
     return run_command(
         command,
         workspace.path,
-        environment_without(*LEDGER_SECRETS, *GITHUB_SECRETS),
+        environment_for_agents(config.agent_user),
         config.commands.time_limit_seconds,
+        config.agent_user,
     )
 
 
@@ -40,8 +47,9 @@ def run_github_command(
     return run_command(
         # Only whole arguments, so that a story's name can't smuggle in another.
         [values.get(part, part) for part in command],
-        workspace.path,
-        environment_without(*LEDGER_SECRETS),
+        # Never in the workspace, where an agent could have planted settings for git.
+        config.repository,
+        environment_without(*LEDGER_SECRETS, *AGENT_SIGN_INS),
         config.commands.time_limit_seconds,
     )
 
@@ -51,7 +59,7 @@ def fetch_base(config: Config) -> None:
     result = run_command(
         config.commands.fetch,
         config.repository,
-        environment_without(*LEDGER_SECRETS),
+        environment_without(*LEDGER_SECRETS, *AGENT_SIGN_INS),
         config.commands.time_limit_seconds,
     )
     if result.exit_code != 0:
@@ -69,6 +77,8 @@ def run_tests(
 ) -> tuple[CommandResult, list[TestCase]]:
     """Run the given test files, or every test when none are given."""
     with tempfile.TemporaryDirectory() as directory:
+        if config.agent_user:
+            shutil.chown(directory, config.agent_user)
         report = Path(directory) / "report.xml"
         command = [
             part.replace("{report}", str(report)) for part in config.commands.test

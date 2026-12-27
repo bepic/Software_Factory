@@ -8,16 +8,14 @@ from typing import Any
 import psycopg
 
 from factory import ledger
-from factory.config import AgentSettings
+from factory.config import AgentSettings, Config
 from factory.processes import (
-    GITHUB_SECRETS,
-    LEDGER_SECRETS,
     AgentCommand,
     Answer,
     LimitReached,
     Listener,
     UnusableAnswer,
-    environment_without,
+    environment_for_agents,
     parse_verdict,
     run_agent,
 )
@@ -62,7 +60,8 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
     try:
         answer = run_agent(
             describe_command(
-                settings,
+                step.config,
+                agent_name,
                 step.run_id,
                 step.workspace.path,
                 step.workspace.process_file,
@@ -87,14 +86,16 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
 
 
 def describe_command(
-    settings: AgentSettings, run_id: int, directory: Path, process_file: Path
+    config: Config, name: str, run_id: int, directory: Path, process_file: Path
 ) -> AgentCommand:
-    environment = environment_without(*LEDGER_SECRETS, *GITHUB_SECRETS)
+    settings = config.agents[name]
+    environment = environment_for_agents(config.agent_user, settings.sign_in)
     environment["FACTORY_RUN_ID"] = str(run_id)
     return AgentCommand(
         command=settings.command,
         directory=directory,
         environment=environment,
+        user=config.agent_user,
         time_limit_seconds=settings.time_limit_seconds,
         cost_cap_usd=settings.cost_cap_usd,
         process_file=process_file,

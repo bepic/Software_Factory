@@ -5,10 +5,12 @@ import json
 import subprocess
 import sys
 import time
+from typing import Any
 
 CHECKS_FAILED = 1
 # Any other code tells the runner that the lead can't fix this.
 CANNOT_TELL = 2
+PASSED = ("success", "skipped", "neutral")
 SECONDS_FOR_CHECKS_TO_APPEAR = 120
 SECONDS_BETWEEN_LOOKS = 5
 
@@ -43,7 +45,8 @@ def main() -> None:
 
 def open_pull_request(arguments: argparse.Namespace) -> str:
     """Push the branch and return the address of its pull request."""
-    run("git", "push", "origin", f"HEAD:refs/heads/{arguments.branch}")
+    branch = f"refs/heads/{arguments.branch}"
+    run("git", "push", "origin", f"{branch}:{branch}")
     if address := find_pull_request(arguments.branch):
         return address
     return run(
@@ -65,65 +68,45 @@ def find_pull_request(branch: str) -> str | None:
 
 def check_pull_request(branch: str) -> None:
     """Wait for the checks, and stop with the failing ones' output if any fail."""
-    commit = run("git", "rev-parse", "HEAD").strip()
-    wait_for_checks_to_appear(branch, commit)
-    # This exits with an error when a check fails, so look at the list instead.
-    subprocess.run(
-        ["gh", "pr", "checks", branch, "--watch"], capture_output=True, check=False
-    )
-    checks = read_checks(branch)
-    if any(check["bucket"] == "pending" for check in checks):
-        raise GithubFailed("The checks did not finish")
-    failed = [check for check in checks if check["bucket"] in ("fail", "cancel")]
+    checks = wait_for_checks(find_head(branch))
+    failed = [check for check in checks if check["conclusion"] not in PASSED]
     if failed:
         print("Failed:", ", ".join(check["name"] for check in failed))
-        print(read_failure_logs(commit))
+        for check in failed:
+            print(run("gh", "run", "view", str(check["databaseId"]), "--log-failed"))
         sys.exit(CHECKS_FAILED)
 
 
-def wait_for_checks_to_appear(branch: str, commit: str) -> None:
+def wait_for_checks(commit: str) -> list[dict[str, Any]]:
+    """Wait until every GitHub Actions run for a commit is finished.
+
+    `gh pr checks` would also show other services' checks, but it needs a right
+    that a token limited to one repository can't have.
+    """
     deadline = time.monotonic() + SECONDS_FOR_CHECKS_TO_APPEAR
-    while time.monotonic() < deadline:
-        # GitHub shows the previous commit's checks until it notices the push.
-        head = json.loads(run("gh", "pr", "view", branch, "--json", "headRefOid"))
-        if head["headRefOid"] == commit and read_checks(branch):
-            return
-        time.sleep(SECONDS_BETWEEN_LOOKS)
-    raise GithubFailed(
-        "No checks started on the pull request. The project needs tests that run on "
-        "every pull request."
-    )
-
-
-def read_checks(branch: str) -> list[dict[str, str]]:
-    result = subprocess.run(
-        ["gh", "pr", "checks", branch, "--json", "name,bucket"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.stdout.strip():
-        return json.loads(result.stdout)
-    if "no checks reported" in result.stderr:
-        return []
-    raise GithubFailed(f"gh pr checks: {result.stderr.strip()}")
-
-
-def read_failure_logs(commit: str) -> str:
-    runs = json.loads(
-        run(
-            *("gh", "run", "list", "--commit", commit),
-            *("--status", "failure", "--json", "databaseId"),
+    while True:
+        checks = json.loads(
+            run(
+                *("gh", "run", "list", "--commit", commit),
+                *("--json", "databaseId,name,status,conclusion"),
+            )
         )
-    )
-    logs = [
-        run("gh", "run", "view", str(r["databaseId"]), "--log-failed") for r in runs
-    ]
-    return "\n".join(logs)
+        if checks and all(check["status"] == "completed" for check in checks):
+            return checks
+        if not checks and time.monotonic() > deadline:
+            raise GithubFailed(
+                "No checks started on the pull request. The project needs tests that "
+                "GitHub Actions runs on every pull request."
+            )
+        time.sleep(SECONDS_BETWEEN_LOOKS)
+
+
+def find_head(branch: str) -> str:
+    return run("git", "rev-parse", "--verify", f"refs/heads/{branch}").strip()
 
 
 def merge_pull_request(branch: str, base: str) -> None:
-    commit = run("git", "rev-parse", "HEAD").strip()
+    commit = find_head(branch)
     # Refuses if anything was pushed after the reviewed commit.
     run("gh", "pr", "merge", branch, "--merge", "--match-head-commit", commit)
     run("git", "fetch", "origin", base)

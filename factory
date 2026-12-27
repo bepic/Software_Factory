@@ -1,0 +1,33 @@
+#!/bin/sh
+# Runs a factory command in its container, such as ./factory status
+#
+# Commands that start agents run in the runner container. All others need the
+# owner's login, so they run in a container that no agent is ever in.
+set -eu
+cd "$(dirname "$0")"
+secrets=${FACTORY_SECRETS:-../software-factory.env}
+progress=quiet
+# Docker would prefer these over the file, and your own may allow far more.
+unset GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENCODE_AUTH_CONTENT
+
+compose() {
+    docker compose --progress "$progress" --env-file "$secrets" "$@"
+}
+
+case "${1:-}" in
+start)
+    progress=auto
+    compose up --detach --wait --build
+    exit
+    ;;
+stop)
+    compose stop
+    exit
+    ;;
+run | plan | check-examples) service=runner ;;
+*) service=owner ;;
+esac
+# Without a terminal there is nobody to type, but there can still be input.
+[ -t 0 ] || service="--no-TTY $service"
+# shellcheck disable=SC2086
+compose run --rm --quiet-pull $service "$@"

@@ -46,15 +46,19 @@ def hold_conversation(
     )
     process_file = config.worktrees / f"planning-{run_id}.json"
     process_file.parent.mkdir(parents=True, exist_ok=True)
-    command = describe_command(settings, run_id, config.repository, process_file)
+    command = describe_command(
+        config, "planner", run_id, config.repository, process_file
+    )
     task: dict[str, Any] = {
         "session": None,
         "workstream": workstream,
         "approved": ledger.list_approved(agent),
         "unfinished_stories": ledger.list_unfinished_stories(agent),
     }
+    is_waiting = True
     try:
         while (message := ask()) is not None:
+            is_waiting = False
             task["message"] = message
             plan = run_agent(command, task, parse_plan, listen(runner, run_id))
             show(plan.say)
@@ -63,6 +67,7 @@ def hold_conversation(
                 show(result)
             # The session remembers the rest, so later turns stay short.
             task = {"session": plan.session, "proposal_results": results}
+            is_waiting = True
     except LimitReached as problem:
         ledger.finish_run(runner, run_id, "killed", str(problem))
         show(f"The planner was stopped. {problem}")
@@ -71,10 +76,20 @@ def hold_conversation(
         show(f"The planner failed. {problem}")
     except BaseException as problem:
         # Ctrl-C included, so that the run never looks as if it's still going.
-        ledger.finish_run(runner, run_id, "killed", type(problem).__name__)
+        _record_stop(runner, run_id, is_waiting, type(problem).__name__)
         raise
     else:
         ledger.finish_run(runner, run_id, "succeeded")
+
+
+def _record_stop(
+    runner: psycopg.Connection, run_id: int, is_waiting: bool, reason: str
+) -> None:
+    if is_waiting:
+        # Every turn was finished, so none of the cost was lost.
+        ledger.finish_run(runner, run_id, "succeeded")
+    else:
+        ledger.finish_run(runner, run_id, "killed", reason)
 
 
 def parse_plan(value: Any) -> Plan:

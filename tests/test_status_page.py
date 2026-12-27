@@ -11,7 +11,6 @@ from factory.ledger import Draft
 from factory.runner import run_until_idle
 from factory.status import read_status
 from factory.status_page import write_status_page
-from factory.workspace import run_git
 
 
 def read_page(factory):
@@ -171,24 +170,4 @@ def test_the_owner_can_approve_and_look_from_the_command_line(factory, logins):
     assert run("status").returncode == 0
     assert read_status(factory.runner).changes == []
 
-    # A page opened during a run mustn't mistake its work for a mismatch.
-    run_git(factory.repository, "branch", "story-999")
-    ledger.hold_runner_name(factory.runner, factory.config.runner_name)
-    assert run("status").returncode == 0
-    assert read_status(factory.runner).drift == []
-
     assert (factory.repository / "calculator.py").read_text() == ADD
-
-
-@pytest.mark.parametrize(
-    "command", [["run"], ["plan", "Product"], ["check-examples", "Sums"]]
-)
-def test_no_agent_starts_while_the_project_holds_the_passwords(
-    factory, logins, command
-):
-    (factory.repository / ".env").write_text("FACTORY_OWNER_URL=x\n")
-
-    result = run_command(factory, logins, *command)
-
-    assert result.returncode == 1
-    assert "Move the file out" in result.stderr

@@ -3,14 +3,14 @@
 import psycopg
 
 from factory import ledger
-from factory.checks import fetch_base, install
+from factory.checks import fetch_base, install, open_workspace
 from factory.config import Config
 from factory.drift import compare_with_git
 from factory.processes import UnusableAnswer, stop_leftover_agent
 from factory.stages import STAGES, answer_rejected_run
 from factory.status_page import write_status_page
 from factory.step import CannotContinue, RunRejected, Step, block
-from factory.workspace import GitFailed, Workspace, find_commit
+from factory.workspace import GitFailed, find_commit
 
 
 class RunnerNameTaken(Exception):
@@ -72,7 +72,7 @@ def _start_step(connection: psycopg.Connection, config: Config, job_id: int) -> 
         fix_round=context["fix_round"],
         story_id=story_id,
         context=context,
-        workspace=Workspace(config.repository, config.worktrees, f"story-{story_id}"),
+        workspace=open_workspace(config, f"story-{story_id}"),
         start_commit=context["commit_sha"]
         or find_commit(config.repository, config.base_ref),
     )

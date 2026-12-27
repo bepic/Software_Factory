@@ -12,7 +12,7 @@ import psycopg
 
 from factory import ledger
 from factory.agent_runs import describe_command, listen
-from factory.checks import install, run_tests
+from factory.checks import install, open_workspace, run_tests
 from factory.config import Config
 from factory.processes import (
     LimitReached,
@@ -40,7 +40,7 @@ def check_examples(
         return
     commit = find_commit(config.repository, config.base_ref)
     # Not a story's folder, so no other agent ever works where these tests were.
-    workspace = Workspace(config.repository, config.worktrees, f"examples-{epic_id}")
+    workspace = open_workspace(config, f"examples-{epic_id}")
     try:
         for example in examples:
             workspace.reset(commit)
@@ -77,7 +77,9 @@ def _write_test(
         "write_to": path,
         "refusal_reason": example["refusal_reason"],
     }
-    command = describe_command(settings, run_id, workspace.path, workspace.process_file)
+    command = describe_command(
+        config, "examiner", run_id, workspace.path, workspace.process_file
+    )
     try:
         answer = run_agent(command, task, parse_verdict, listen(connection, run_id))
     except (LimitReached, UnusableAnswer) as problem:

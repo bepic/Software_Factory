@@ -2,18 +2,15 @@ from decimal import Decimal
 
 import pytest
 
-from factory.config import (
-    AGENT_NAMES,
-    InvalidConfig,
-    load_config,
-    refuse_exposed_passwords,
-)
+from factory.config import AGENT_NAMES, InvalidConfig, load_config
 
 TOP = """runner_name = "laptop"
 repository = "project"
 worktrees = "worktrees"
 base_ref = "main"
+agent_user = ""
 status_page = "status.html"
+status_address = "http://localhost"
 max_changed_lines = 300
 uncounted_files = ["uv.lock"]
 """
@@ -33,6 +30,7 @@ AGENTS = "".join(
 tool = "claude"
 model = "test"
 billing = "subscription"
+sign_in = "CLAUDE_CODE_OAUTH_TOKEN"
 command = ["true"]
 time_limit_seconds = 60
 cost_cap_usd = 0.1
@@ -68,13 +66,3 @@ def test_paths_start_from_the_settings_file(tmp_path):
 def test_settings_that_make_no_sense_are_refused(tmp_path, text, problem):
     with pytest.raises(InvalidConfig, match=problem):
         load(tmp_path, text)
-
-
-def test_ledger_passwords_inside_the_project_are_refused(tmp_path):
-    refuse_exposed_passwords(tmp_path)
-    (tmp_path / ".env").write_text("OTHER=fine\n")
-    refuse_exposed_passwords(tmp_path)
-
-    (tmp_path / ".env").write_text("FACTORY_OWNER_URL=postgresql://o:x@h/d\n")
-    with pytest.raises(InvalidConfig, match="Move the file out of the project"):
-        refuse_exposed_passwords(tmp_path)

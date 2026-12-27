@@ -23,6 +23,8 @@ class AgentSettings:
     tool: str
     model: str
     billing: str
+    # The environment variable that signs its tool in.
+    sign_in: str
     command: list[str]
     time_limit_seconds: float
     cost_cap_usd: Decimal
@@ -58,7 +60,12 @@ class Config:
     repository: Path
     worktrees: Path
     base_ref: str
+    # The user that agents and the project's commands run as, so that they can't
+    # reach what only the runner may. Empty means no separation.
+    agent_user: str
     status_page: Path
+    # Where the owner opens the page.
+    status_address: str
     max_changed_lines: int
     uncounted_files: list[str]
     commands: CommandSettings
@@ -82,17 +89,6 @@ def load_config(path: Path) -> Config:
         if name in values:
             values[name] = (path.parent / values[name]).resolve()
     return _build(Config, values, "the settings file")
-
-
-def refuse_exposed_passwords(repository: Path) -> None:
-    """Agents can read the project's files, and the owner's login approves work."""
-    file = repository / ".env"
-    if file.is_file() and "FACTORY_OWNER_URL" in file.read_text(errors="replace"):
-        raise InvalidConfig(
-            f"Agents could read the ledger's passwords in {file}. "
-            f"Move the file out of the project, for example: "
-            f"mv {file} {repository.parent / 'software-factory.env'}"
-        )
 
 
 def _fill_in(settings: AgentSettings, folder: Path) -> AgentSettings:

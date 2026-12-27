@@ -42,6 +42,7 @@ def plan(tmp_path, runner, agent, owner):
         tool="stand-in",
         model="none",
         billing="subscription",
+        sign_in="CLAUDE_CODE_OAUTH_TOKEN",
         command=[sys.executable, str(stand_in), str(tmp_path)],
         time_limit_seconds=30,
         cost_cap_usd=Decimal(1),
@@ -50,6 +51,7 @@ def plan(tmp_path, runner, agent, owner):
     )
     config = SimpleNamespace(
         agents={"planner": settings},
+        agent_user="",
         repository=tmp_path,
         worktrees=tmp_path / "worktrees",
     )
@@ -114,3 +116,28 @@ def test_a_planner_that_fails_says_so(plan, owner):
     assert "The planner failed" in shown[-1]
     outcome = owner.execute("select outcome from factory.run").fetchone()
     assert outcome == ("failed",)
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt, SystemExit])
+def test_stopping_between_turns_loses_no_cost(plan, owner, stop):
+    def messages():
+        yield "I get lost"
+        raise stop
+
+    with pytest.raises(stop):
+        plan(messages(), [reply(GOAL)])
+
+    rows = owner.execute("select spent_on from factory.run_cost").fetchall()
+    assert rows == [("planning",)]
+
+
+def test_stopping_during_a_turn_counts_as_lost(plan, owner, monkeypatch):
+    def stop(*_):
+        raise SystemExit
+
+    monkeypatch.setattr("factory.planning.run_agent", stop)
+    with pytest.raises(SystemExit):
+        plan(["I get lost"], [reply()])
+
+    rows = owner.execute("select spent_on from factory.run_cost").fetchall()
+    assert rows == [("lost",)]
