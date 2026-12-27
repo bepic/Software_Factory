@@ -7,6 +7,9 @@ import sys
 import time
 from typing import Any
 
+from factory.failed_checks import describe_failed_checks
+from factory.processes import OUTPUT_KEPT
+
 CHECKS_FAILED = 1
 # Any other code tells the runner that the lead can't fix this.
 CANNOT_TELL = 2
@@ -71,10 +74,13 @@ def check_pull_request(branch: str) -> None:
     checks = wait_for_checks(find_head(branch))
     failed = [check for check in checks if check["conclusion"] not in PASSED]
     if failed:
-        print("Failed:", ", ".join(check["name"] for check in failed))
-        for check in failed:
-            print(run("gh", "run", "view", str(check["databaseId"]), "--log-failed"))
+        logs = [(check["name"], read_failed_log(check)) for check in failed]
+        print(describe_failed_checks(logs, OUTPUT_KEPT), end="")
         sys.exit(CHECKS_FAILED)
+
+
+def read_failed_log(check: dict[str, Any]) -> str:
+    return run("gh", "run", "view", str(check["databaseId"]), "--log-failed")
 
 
 def wait_for_checks(commit: str) -> list[dict[str, Any]]:
@@ -115,7 +121,14 @@ def merge_pull_request(branch: str, base: str) -> None:
 
 def run(*command: str) -> str:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        # A log can hold any bytes, and one broken character must not hide the rest.
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except OSError as problem:
         raise GithubFailed(f"{command[0]} did not start: {problem}") from problem
     if result.returncode != 0:
