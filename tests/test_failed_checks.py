@@ -59,6 +59,31 @@ def test_terminal_codes_other_than_colours_are_removed():
     ]
 
 
+@pytest.mark.parametrize(
+    ("printed", "shown"),
+    [
+        ("^[[36;1muv run ruff check^[[0m", "uv run ruff check"),
+        ("  ^[[1m^[[38;5;196mE   assert 4 == 3^[[m", "  E   assert 4 == 3"),
+        ("^[[31m##[error]Wrong^[[0m", "Error: Wrong"),
+        ("^[[?25l^[[2Kdone^[[K^[(B^[[m", "done"),
+        ("^[]8;;https://example.com^[\\a link^[]8;;^[\\", "a link"),
+        ("^[]8;;https://example.com^Ga link^[]8;;^G", "a link"),
+    ],
+)
+def test_terminal_codes_that_gh_made_visible_are_removed(printed, shown):
+    text = describe_failed_checks([("Tests", write_log("ruff", printed))], 4000)
+
+    assert text.endswith(f"\n== Tests: ruff ==\n{shown}\n")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["^[a-z]+$", "^[[:alpha:]]", "^[[0-9]+]", "^[[]", "^[]a]", "^[(BC]", "a^[0m"],
+)
+def test_a_pattern_that_looks_like_a_terminal_code_is_kept(line):
+    assert clean_log([line]) == [line]
+
+
 def test_a_marker_that_the_job_printed_inside_a_line_is_text():
     lines = ["##[error]Wrong", 'assert "##[error]" in text']
 

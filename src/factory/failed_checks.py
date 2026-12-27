@@ -11,6 +11,13 @@ LINE_START = re.compile(rf"{TIME} ?|\ufeff")
 TERMINAL_CODE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])?"
 )
+# `gh` prints the escape character as `^[`. Only the usual codes are matched in that
+# form, because a pattern that a job prints, such as `^[[:alpha:]]`, looks alike.
+VISIBLE_TERMINAL_CODE = re.compile(
+    r"(?:\^\[\(B)?\^\[\[[mK]"
+    r"|\^\[\[\??\d[\d;:]*[A-HJKSTfhlmnsu]"
+    r"|\^\[\]8;[^;]*;.*?(?:\^G|\^\[\\)"
+)
 ERROR_MARKER = "##[error]"
 END_OF_GROUP = "##[endgroup]"
 OTHER_MARKER = re.compile(
@@ -66,12 +73,16 @@ def split_by_job(log: str) -> dict[str, list[str]]:
 
 def clean_log(lines: list[str]) -> list[str]:
     """Return the plain lines up to the last error, or all if there is none."""
-    plain = [LINE_START.sub("", TERMINAL_CODE.sub("", line), 1) for line in lines]
+    plain = [LINE_START.sub("", remove_terminal_codes(line), 1) for line in lines]
     errors = [
         number for number, line in enumerate(plain, 1) if line.startswith(ERROR_MARKER)
     ]
     end = errors[-1] if errors else len(plain)
     return [replace_marker(line) for line in plain[:end] if line != END_OF_GROUP]
+
+
+def remove_terminal_codes(line: str) -> str:
+    return VISIBLE_TERMINAL_CODE.sub("", TERMINAL_CODE.sub("", line))
 
 
 def replace_marker(line: str) -> str:
