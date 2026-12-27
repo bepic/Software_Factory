@@ -4,6 +4,11 @@ set -eu
 umask 022
 
 case "${1:-}" in
+run | plan | check-examples | check-wall) /opt/factory/close_network.sh ;;
+esac
+
+case "${1:-}" in
+check-wall) exec python3 /opt/factory/check_wall.py ;;
 run | plan | check-examples)
     repository=/work/repository
     if [ ! -d "$repository/.git" ]; then

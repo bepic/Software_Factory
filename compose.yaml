@@ -11,9 +11,11 @@ services:
   runner:
     <<: *factory
     profiles: [commands]
-    # Only what it takes to run agents as another user, and to stop them.
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    # Only what it takes to run agents as another user, to stop them, and to close
+    # the network to them. Agents themselves have none of these.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, NET_ADMIN, SETGID, SETUID]
     environment:
+      TZ: ${TZ:-UTC}
       FACTORY_REPOSITORY: ${FACTORY_REPOSITORY:-https://github.com/bepic/software_factory.git}
       FACTORY_RUNNER_URL: postgresql://runner_login:${FACTORY_RUNNER_PASSWORD:?use ./factory}@ledger:5432/factory
       FACTORY_AGENT_URL: postgresql://agent_login:${FACTORY_AGENT_PASSWORD:?use ./factory}@ledger:5432/factory
@@ -22,6 +24,7 @@ services:
       OPENCODE_AUTH_CONTENT: ${OPENCODE_AUTH_CONTENT:-}
       GH_TOKEN: ${GH_TOKEN:-}
     volumes: ["work:/work", "page:/page", "cache:/home/agent/.cache"]
+    networks: [default, tests]
     depends_on:
       ledger: { condition: service_healthy }
       test-ledger: { condition: service_healthy }
@@ -31,6 +34,7 @@ services:
     <<: *factory
     profiles: [commands]
     environment:
+      TZ: ${TZ:-UTC}
       FACTORY_ADMIN_URL: postgresql://postgres:${FACTORY_ADMIN_PASSWORD:?use ./factory}@ledger:5432/factory
       FACTORY_OWNER_URL: postgresql://owner_login:${FACTORY_OWNER_PASSWORD:?use ./factory}@ledger:5432/factory
       FACTORY_RUNNER_URL: postgresql://runner_login:${FACTORY_RUNNER_PASSWORD:?use ./factory}@ledger:5432/factory
@@ -62,14 +66,22 @@ services:
       interval: 2s
       retries: 30
 
-  # Separate, so that a test run can never touch the real ledger.
+  # Separate, so that a test run can never touch the real ledger. Agents have full
+  # rights in it and can run programs there, so its network leads nowhere else.
   test-ledger:
     image: postgres:16
     environment:
       POSTGRES_PASSWORD: test
-    ports: ["127.0.0.1:5434:5432"]
+    networks: [tests]
     tmpfs: ["/var/lib/postgresql/data"]
     healthcheck: *healthcheck
+
+networks:
+  tests:
+    internal: true
+    driver_opts:
+      # Without this, the machine that runs the containers has an address in it.
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
 
 volumes:
   ledger:
