@@ -11,6 +11,7 @@ from factory.agent_runs import describe_command, listen
 from factory.config import Config
 from factory.ledger import Draft, NotInLedger
 from factory.processes import LimitReached, UnusableAnswer, run_agent
+from factory.story_parts import find_unusable_parts
 
 PLANNED_KINDS = ("goal", "epic", "story")
 DRAFT_FIELDS = {"kind", "name", "reason", "body", "part_of", "built_on"}
@@ -126,6 +127,9 @@ def _submit(agent: psycopg.Connection, run_id: int, value: dict[str, Any]) -> st
     unfinished = ledger.list_unfinished_stories(agent)
     if value["kind"] == "story" and unfinished:
         return f"Refused {title}: {', '.join(unfinished)} must be finished first."
+    problems = find_unusable_parts(value["body"]) if value["kind"] == "story" else []
+    if problems:
+        return f"Refused {title}: {'; '.join(problems)}."
     try:
         sources = [
             ledger.find_current_version(agent, ledger.find_entity(agent, **entity))

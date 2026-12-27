@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
+from factory.story_parts import find_unusable_parts
 
 STYLE = """
 :root { color-scheme: light dark; --line: light-dark(#d9d9d4, #3b3b38);
@@ -45,6 +46,28 @@ setInterval(() => {
   if (!document.querySelector("details[open]")) location.reload();
 }, 30000);
 """
+
+# The parts of a story in the order the owner reads them, in the owner's words.
+PART_LABELS = {
+    "outcome": "What you get",
+    "explanation": "In simple words",
+    "why_now": "Why now",
+    "worked_when": "You'll know it worked when",
+    "unsure_about": "What the planner is unsure about",
+    "choices": "Choices the planner made for you",
+    "before": "Before",
+    "after": "After",
+    "demoable": "You can see the difference",
+    "criteria": "Criteria",
+}
+
+CHOICE_LABELS = {
+    "question": "Question",
+    "pick": "The planner's pick",
+    "pick_means": "What the pick means for you",
+    "alternative": "The alternative",
+    "alternative_means": "What the alternative means for you",
+}
 
 # The stages of a story in order, in the owner's words.
 STEP_NAMES = {
@@ -180,14 +203,42 @@ def _show_problems(problems: list[str]) -> str:
 
 def _show_proposal(proposal: dict[str, Any]) -> str:
     replaced = proposal["replaced_body"]
+    body = _show_body(proposal["body"])
+    reason = f"<p>{escape(proposal['reason'])}</p>"
+    # A story that explains itself opens with what the owner gets.
+    is_explained = _explains_itself(proposal["body"])
     return _item(
         f"{'Change' if replaced else 'New'} {proposal['kind']}: {proposal['name']}",
         f"from {proposal['author']}, {_show_time(proposal['proposed_at'])}",
-        f"<p>{escape(proposal['reason'])}</p>"
-        + _show_fields(proposal["body"])
-        + (f"<p>It replaces:</p>{_show_fields(replaced)}" if replaced else "")
+        (body + reason if is_explained else reason + body)
+        + (f"<p>It replaces:</p>{_show_body(replaced)}" if replaced else "")
         + _show_commands(f"p{proposal['id']}"),
     )
+
+
+def _explains_itself(body: dict[str, Any]) -> bool:
+    # Goals, efforts and stories from before don't have the parts for it.
+    return not find_unusable_parts(body)
+
+
+def _show_body(body: dict[str, Any]) -> str:
+    return _show_fields(_label_parts(body) if _explains_itself(body) else body)
+
+
+def _label_parts(body: dict[str, Any]) -> dict[str, Any]:
+    """Put a story's parts in reading order, under labels in plain words."""
+    choices = [
+        {label: choice[name] for name, label in CHOICE_LABELS.items()}
+        for choice in body["choices"]
+    ]
+    shown = body | {
+        "unsure_about": body["unsure_about"] or "Nothing the planner knows of",
+        "choices": choices or "No choices to make",
+    }
+    labeled = {label: shown[name] for name, label in PART_LABELS.items()}
+    # A field the planner added is still something the owner approves.
+    others = {name: body[name] for name in body if name not in PART_LABELS}
+    return labeled | others
 
 
 def _show_example(example: dict[str, Any]) -> str:
