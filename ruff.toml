@@ -1,0 +1,13 @@
+# Kept apart from pyproject.toml, which the lead may change to add packages.
+line-length = 88
+# Needed because a settings file outside pyproject.toml doesn't see its version.
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "B", "ARG", "C901", "PLR0915"]
+
+[lint.mccabe]
+max-complexity = 8
+
+[lint.pylint]
+max-statements = 30

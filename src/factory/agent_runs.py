@@ -2,7 +2,10 @@
 
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any
+
+import psycopg
 
 from factory import ledger
 from factory.config import AgentSettings
@@ -12,8 +15,10 @@ from factory.processes import (
     AgentCommand,
     Answer,
     LimitReached,
+    Listener,
     UnusableAnswer,
     environment_without,
+    parse_verdict,
     run_agent,
 )
 from factory.step import RunRejected, Step
@@ -56,9 +61,15 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
     )
     try:
         answer = run_agent(
-            _describe_command(step, settings),
+            describe_command(
+                settings,
+                step.run_id,
+                step.workspace.path,
+                step.workspace.process_file,
+            ),
             task,
-            partial(ledger.record_usage, step.connection, step.run_id),
+            parse_verdict,
+            listen(step.connection, step.run_id),
         )
         changes = step.workspace.list_changes(step.start_commit)
         _refuse_forbidden_changes(changes, settings)
@@ -75,16 +86,26 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
     return Work(answer, changes)
 
 
-def _describe_command(step: Step, settings: AgentSettings) -> AgentCommand:
+def describe_command(
+    settings: AgentSettings, run_id: int, directory: Path, process_file: Path
+) -> AgentCommand:
     environment = environment_without(*LEDGER_SECRETS, *GITHUB_SECRETS)
-    environment["FACTORY_RUN_ID"] = str(step.run_id)
+    environment["FACTORY_RUN_ID"] = str(run_id)
     return AgentCommand(
         command=settings.command,
-        directory=step.workspace.path,
+        directory=directory,
         environment=environment,
         time_limit_seconds=settings.time_limit_seconds,
         cost_cap_usd=settings.cost_cap_usd,
-        process_file=step.workspace.process_file,
+        process_file=process_file,
+    )
+
+
+def listen(connection: psycopg.Connection, run_id: int) -> Listener:
+    """Store a run's usage and tool calls as they happen."""
+    return Listener(
+        on_usage=partial(ledger.record_usage, connection, run_id),
+        on_tool_call=partial(ledger.record_tool_call, connection, run_id),
     )
 
 

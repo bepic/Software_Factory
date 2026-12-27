@@ -7,7 +7,12 @@ from typing import Any
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+
+class NotInLedger(Exception):
+    """The ledger has nothing by that id or name."""
 
 
 @dataclass(frozen=True)
@@ -33,6 +38,16 @@ class Usage:
     estimated_cost_usd: Decimal | None = None
     charged_cost_usd: Decimal | None = None
     usage_limit_hit: str | None = None
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    """One use of a tool during a run."""
+
+    tool: str
+    target: str
+    result_characters: int
+    failed: bool
 
 
 @dataclass(frozen=True)
@@ -126,7 +141,7 @@ def claim_job(connection: psycopg.Connection, claimed_by: str) -> int | None:
 def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, Any]:
     context = _call(connection, "job_context", job_id=job_id)
     if context is None:
-        raise LookupError(f"Job {job_id} does not exist.")
+        raise NotInLedger(f"Job {job_id} does not exist.")
     return context
 
 
@@ -158,6 +173,12 @@ def start_run(
 def record_usage(connection: psycopg.Connection, run_id: int, usage: Usage) -> None:
     """Replace what a run has used so far. The figures are totals, not additions."""
     _call(connection, "record_usage", run_id=run_id, **asdict(usage))
+
+
+def record_tool_call(
+    connection: psycopg.Connection, run_id: int, call: ToolCall
+) -> None:
+    _call(connection, "record_tool_call", run_id=run_id, **asdict(call))
 
 
 def finish_run(
@@ -232,8 +253,39 @@ def find_entity(connection: psycopg.Connection, kind: str, name: str) -> int:
         "select id from factory.entity where kind = %s and name = %s", [kind, name]
     ).fetchone()
     if row is None:
-        raise LookupError(f'The ledger has no {kind} named "{name}".')
+        raise NotInLedger(f'The ledger has no {kind} named "{name}".')
     return row[0]
+
+
+def find_current_version(connection: psycopg.Connection, entity_id: int) -> int:
+    row = connection.execute(
+        "select id from factory.entity_version where entity_id = %s "
+        "order by number desc limit 1",
+        [entity_id],
+    ).fetchone()
+    if row is None:
+        raise NotInLedger(f"Entity {entity_id} has no approved version.")
+    return row[0]
+
+
+def list_approved(connection: psycopg.Connection) -> list[dict[str, Any]]:
+    """List what is approved now, oldest first, without earlier versions."""
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(
+            "select distinct on (entity.id) entity.kind, entity.name, version.body "
+            "from factory.entity "
+            "join factory.entity_version version on version.entity_id = entity.id "
+            "order by entity.id, version.number desc"
+        ).fetchall()
+
+
+def list_unfinished_stories(connection: psycopg.Connection) -> list[str]:
+    rows = connection.execute(
+        "select distinct story.name from factory.job "
+        "join factory.entity story on story.id = job.story_id "
+        "where job.state not in ('passed', 'failed') order by story.name"
+    ).fetchall()
+    return [name for (name,) in rows]
 
 
 def _draft_arguments(draft: Draft) -> dict[str, Any]:

@@ -1,0 +1,99 @@
+# How the factory works on this repository. The names are explained in
+# src/factory/config.py.
+
+runner_name = "local"
+repository = "."
+worktrees = "../software-factory-worktrees"
+base_ref = "main"
+max_changed_lines = 300
+uncounted_files = ["uv.lock"]
+
+[commands]
+install = ["uv", "sync", "--quiet"]
+test = ["uv", "run", "pytest", "-n", "auto", "-c", "pytest.ini", "--junitxml={report}"]
+lint = ["uv", "run", "ruff", "check", "--config", "ruff.toml"]
+# The next slice adds this command. Until then a story stops here as blocked.
+open_pull_request = ["factory-github", "open", "{branch}"]
+check_pull_request = ["factory-github", "check", "{branch}"]
+merge = ["factory-github", "merge", "{branch}"]
+time_limit_seconds = 600
+
+[agents.planner]
+tool = "claude"
+model = "claude-opus-5-6"
+billing = "subscription"
+command = [
+    "factory-claude", "--plan", "--restricted",
+    "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
+    "--instructions", "{settings_folder}/agents/planner.md",
+    "--tools", "Read,Glob,Grep",
+]
+time_limit_seconds = 600
+cost_cap_usd = 5
+can_change = []
+cannot_change = []
+
+[agents.architect]
+tool = "claude"
+model = "claude-opus-5-6"
+billing = "subscription"
+command = [
+    "factory-claude", "--restricted",
+    "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
+    "--instructions", "{settings_folder}/agents/architect.md",
+    "--tools", "Read,Glob,Grep",
+]
+time_limit_seconds = 600
+cost_cap_usd = 2
+can_change = []
+cannot_change = []
+
+[agents.test_writer]
+tool = "claude"
+model = "claude-opus-5-6"
+billing = "subscription"
+command = [
+    "factory-claude",
+    "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
+    "--instructions", "{settings_folder}/agents/test_writer.md",
+    "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+    "--allow", "Edit", "--allow", "Write",
+    "--allow", "Bash(uv run pytest *)", "--allow", "Bash(uv run ruff *)",
+]
+time_limit_seconds = 1200
+cost_cap_usd = 3
+can_change = ["tests/acceptance/*"]
+cannot_change = ["*conftest.py"]
+
+[agents.lead]
+tool = "claude"
+model = "claude-opus-5-6"
+billing = "subscription"
+command = [
+    "factory-claude",
+    "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
+    "--instructions", "{settings_folder}/agents/lead.md",
+    "--tools", "Read,Glob,Grep,Edit,Write,Bash",
+    "--allow", "Edit", "--allow", "Write",
+    "--allow", "Bash(uv run pytest *)", "--allow", "Bash(uv run ruff *)",
+    "--allow", "Bash(uv add *)", "--allow", "Bash(uv sync *)",
+]
+time_limit_seconds = 2700
+cost_cap_usd = 10
+can_change = ["src/*", "tests/*", "docs/*", "README.md", "pyproject.toml", "uv.lock"]
+cannot_change = ["tests/acceptance/*", "*conftest.py", "*ruff.toml", "*pytest.ini"]
+
+[agents.reviewer]
+tool = "opencode"
+# Copilot retires models often. `opencode models github-copilot` lists yours.
+model = "github-copilot/gemini-4-argon"
+billing = "token_billed"
+command = [
+    "factory-opencode",
+    "--model", "{model}",
+    "--instructions", "{settings_folder}/agents/reviewer.md",
+]
+time_limit_seconds = 900
+cost_cap_usd = 2
+can_change = []
+cannot_change = []

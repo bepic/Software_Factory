@@ -88,7 +88,7 @@ def person_id(owner):
 
 @pytest.fixture
 def architect_id(owner):
-    return ledger.register_entity(owner, "agent", "architect")
+    return ledger.find_entity(owner, "agent", "architect")
 
 
 @pytest.fixture
