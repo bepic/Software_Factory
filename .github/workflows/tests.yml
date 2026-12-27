@@ -41,4 +41,5 @@ jobs:
       - run: ./factory register person CI
       - run: ./factory status
       - run: curl --fail --silent http://127.0.0.1:8300 | grep "Factory status"
+      - run: ./factory check-wall
       - run: ./factory run

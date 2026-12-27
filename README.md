@@ -48,13 +48,14 @@ Put these three in `../software-factory.env`:
 
 Agents, and the code they write, run in the `runner` container as a user with few
 rights. They can change the files of the story they work on, read the project, and
-log in to the ledger as an agent. They can use the network, which may include
-programs on your computer that accept connections. Each one also gets the sign-in
-of the tool it runs in, so code that the test writer or the lead starts could read
-your Claude token.
+log in to the ledger as an agent. They can use the internet. Each one also gets
+the sign-in of the tool it runs in, so code that the test writer or the lead
+starts could read your Claude token.
 
-They can't reach your computer's files, the owner's or the runner's login, or
-`GH_TOKEN`. The owner's commands run in a container of their own.
+They can't reach your computer's files, programs on it or on your local network,
+the owner's or the runner's login, or `GH_TOKEN`. The owner's commands run in a
+container of their own. `./factory check-wall` tries these as an agent and says
+what it could reach.
 
 ## Run
 
@@ -89,10 +90,11 @@ of what the other agents are given.
 ## Test
 
 ```sh
-docker compose --env-file .env.example up --detach --wait test-ledger
+docker run --detach --name test-ledger --env POSTGRES_PASSWORD=test \
+    --publish 127.0.0.1:5434:5432 postgres:16
 uv run pytest -n auto
 uv run ruff check && uv run ruff format --check
 ```
 
-The tests use their own Postgres server from `compose.yaml`, so they never touch
-the real ledger. Set `FACTORY_TEST_ADMIN_URL` to use a different server.
+The tests use a Postgres server of their own, so they never touch the real
+ledger. Set `FACTORY_TEST_ADMIN_URL` to use a different server.

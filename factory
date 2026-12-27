@@ -9,6 +9,9 @@ secrets=${FACTORY_SECRETS:-../software-factory.env}
 progress=quiet
 # Docker would prefer these over the file, and your own may allow far more.
 unset GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENCODE_AUTH_CONTENT
+# The status page shows this computer's time. The link ends in a zone's name.
+zone=$(readlink /etc/localtime || true)
+export TZ="${TZ:-${zone#*zoneinfo/}}"
 
 compose() {
     docker compose --progress "$progress" --env-file "$secrets" "$@"
@@ -24,7 +27,7 @@ stop)
     compose stop
     exit
     ;;
-run | plan | check-examples) service=runner ;;
+run | plan | check-examples | check-wall) service=runner ;;
 *) service=owner ;;
 esac
 # Without a terminal there is nobody to type, but there can still be input.

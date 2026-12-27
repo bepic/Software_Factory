@@ -13,7 +13,7 @@ ARG GH_SHA256_ARM64=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
-        ca-certificates curl git python3 python3-pip ripgrep \
+        ca-certificates curl git nftables python3 python3-pip ripgrep tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -45,6 +45,8 @@ COPY src src
 RUN uv sync --locked --no-dev --no-editable
 COPY factory.toml ./
 COPY agents agents
-COPY container/start.sh ./
+COPY container/start.sh container/close_network.sh container/check_wall.py ./
+# The copies keep the rights they had outside, which may shut out the agents' user.
+RUN chmod -R a+rX .
 ENV PATH="/opt/factory/.venv/bin:$PATH"
 ENTRYPOINT ["/opt/factory/start.sh"]
