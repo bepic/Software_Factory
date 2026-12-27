@@ -20,8 +20,8 @@ rm $passwords.bak
 ./factory migrate
 ```
 
-Run `./factory start` again after you update this folder. `./factory stop` stops
-everything and keeps the data.
+Run `./factory start` and `./factory migrate` again after you update this folder.
+`./factory stop` stops everything and keeps the data.
 
 Add yourself and a workstream, which is what costs are counted towards:
 

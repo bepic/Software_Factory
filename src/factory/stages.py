@@ -56,6 +56,7 @@ def write_tests(step: Step) -> Result:
             "locked_tests": locked,
             "must_pass": sorted({case.name for case in cases}),
         },
+        explanation=work.answer.reason,
         commit_sha=commit,
         next_job=NextJob("building", 0),
     )
@@ -90,6 +91,7 @@ def build(step: Step) -> Result:
             f"The change is {changed_lines} lines. Approve to keep it as one story, "
             "or decline to end the story here and split it.",
             evidence=evidence | {"asked_about_size": True},
+            explanation=work.answer.reason,
             commit_sha=commit,
             stage_if_approved="reviewing",
         )
@@ -97,6 +99,7 @@ def build(step: Step) -> Result:
         "passed",
         "All tests, the linter and the format check pass",
         evidence=evidence,
+        explanation=work.answer.reason,
         commit_sha=commit,
         next_job=NextJob("reviewing", step.fix_round),
     )

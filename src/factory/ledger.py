@@ -65,6 +65,8 @@ class Result:
     result: str
     reason: str
     evidence: dict[str, Any] = field(default_factory=dict)
+    # What the agent said about its work. The owner reads it, later agents don't.
+    explanation: str | None = None
     commit_sha: str | None = None
     next_job: NextJob | None = None
     stage_if_approved: str | None = None
@@ -227,6 +229,7 @@ def record_result(
         result=result.result,
         reason=result.reason,
         evidence=Jsonb(result.evidence),
+        explanation=result.explanation,
         commit_sha=result.commit_sha,
         next_stage=next_job.stage if next_job else None,
         next_fix_round=next_job.fix_round if next_job else None,
