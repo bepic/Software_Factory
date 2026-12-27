@@ -31,7 +31,28 @@ th, td { text-align: right; padding: .3rem .6rem; border-bottom: 1px solid var(-
   white-space: nowrap; font-variant-numeric: tabular-nums; }
 th:first-child, td:first-child { text-align: left; white-space: normal; }
 ul { padding-left: 1.2rem; margin: .5rem 0; }
+.path { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; list-style: none;
+  padding: 0; margin: .35rem 0; font-size: .9rem; }
+.path [aria-current] { font-weight: 600; }
 """
+
+# The stages of a story in order, in the owner's words.
+STEP_NAMES = {
+    "architecture_check": "Check against decisions",
+    "test_writing": "Write tests",
+    "building": "Build",
+    "reviewing": "Review",
+    "demo": "Pull request and demo",
+    "merging": "Merge",
+    "architecture_record": "Record what changed",
+}
+
+CURRENT_STATES = {
+    "queued": "queued",
+    "claimed": "running",
+    "waiting_on_owner": "waiting on you",
+    "blocked": "blocked",
+}
 
 COST_COLUMNS = {
     "subscription_usd": "Claude plan (est.)",
@@ -122,8 +143,9 @@ def _show_job(job: dict[str, Any]) -> str:
     )
     return _item(
         job["name"],
-        f"{_tidy(job['stage'])}, since {_show_time(job['recorded_at'])}",
-        f"<p>{escape(job['reason'][:1500])}</p>"
+        f"since {_show_time(job['recorded_at'])}",
+        _show_path(job)
+        + f"<p>{escape(job['reason'][:1500])}</p>"
         + (f"<ul>{problems}</ul>" if problems else "")
         + _show_fields(details)
         + _show_link(evidence.get("pull_request"))
@@ -156,24 +178,46 @@ def _show_drift(flag: dict[str, Any]) -> str:
     return _item(
         flag["name"] or "Git",
         f"doesn't match git, found {_show_time(flag['found_at'])}",
-        f"<p>{escape(flag['detail'])}</p>",
+        # A branch that belongs to no story has no path.
+        (_show_path(flag) if flag["name"] else "")
+        + f"<p>{escape(flag['detail'])}</p>",
     )
+
+
+def _show_path(story: dict[str, Any]) -> str:
+    """Show the steps of a story, given its stage, state and fix round."""
+    steps = "".join(
+        f"<li{' aria-current="step"' if state.startswith('current') else ''}>"
+        f'{name}: <span class="soft">{state}</span></li>'
+        for name, state in zip(
+            STEP_NAMES.values(), _list_step_states(story), strict=True
+        )
+    )
+    return f'<ol class="path">{steps}</ol>'
+
+
+def _list_step_states(story: dict[str, Any]) -> list[str]:
+    # A story's newest job only stays passed when no step follows it.
+    if story["state"] == "passed":
+        return ["done"] * len(STEP_NAMES)
+    if story["state"] == "failed":
+        here, later = "stopped", "not reached"
+    else:
+        here, later = f"current, {CURRENT_STATES[story['state']]}", "still to come"
+        if story["fix_round"]:
+            here += f", fix round {story['fix_round']}"
+    position = list(STEP_NAMES).index(story["stage"])
+    steps_after = len(STEP_NAMES) - position - 1
+    return ["done"] * position + [here] + [later] * steps_after
 
 
 def _show_running(status: Status) -> list[str]:
     items = []
     for job in status.running:
-        details = [_tidy(job["stage"])]
-        if job["fix_round"]:
-            details.append(f"fix round {job['fix_round']}")
-        if job["agent"]:
-            details.append(f"by the {_tidy(job['agent']).lower()}")
-        details.append(f"since {_show_time(job['claimed_at'])}")
-        items.append(_item(job["name"], ", ".join(details), ""))
-    items += [
-        _item(job["name"], f"next: {_tidy(job['stage']).lower()}", "")
-        for job in status.queued
-    ]
+        agent = f"by the {_tidy(job['agent']).lower()}, " if job["agent"] else ""
+        note = f"{agent}since {_show_time(job['claimed_at'])}"
+        items.append(_item(job["name"], note, _show_path(job)))
+    items += [_item(job["name"], "queued", _show_path(job)) for job in status.queued]
     if items and not status.runner_is_on:
         reminder = "<p>The runner is off. Start it with <code>factory run</code></p>"
         items.insert(0, reminder)
@@ -200,7 +244,8 @@ def _show_done(story: dict[str, Any]) -> str:
     return _item(
         story["name"],
         f"{ending} {_show_time(story['happened_at'])}",
-        _show_fields({"before": story["before"], "after": story["after"]})
+        _show_path(story)
+        + _show_fields({"before": story["before"], "after": story["after"]})
         + _show_link(story["pull_request"]),
     )
 
