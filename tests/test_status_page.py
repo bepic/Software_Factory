@@ -9,8 +9,9 @@ from project import ADD, WRITE_CODE, run_command
 from factory import ledger
 from factory.ledger import Draft
 from factory.runner import run_until_idle
+from factory.stages import STAGES
 from factory.status import read_status
-from factory.status_page import write_status_page
+from factory.status_page import STEP_NAMES, write_status_page
 
 
 def read_page(factory):
@@ -75,6 +76,31 @@ def test_blocked_and_done_stories_show_where_they_ended(story):
     story.answer(approved=True)
     run_until_idle(story.runner, story.config)
     assert "Add numbers · merged" in read_section(story, "Done", "Cost by")
+
+
+def test_the_steps_on_the_page_are_the_stages_the_runner_uses():
+    assert list(STEP_NAMES) == list(STAGES)
+
+
+@pytest.mark.usefixtures("story_id")
+def test_a_waiting_story_that_does_not_match_git_still_waits_on_the_owner(factory):
+    factory.run()
+    [story] = ledger.list_story_states(factory.runner)
+    mismatch = {"story_id": story["story_id"], "detail": "The branch has moved"}
+    ledger.record_drift(factory.runner, [mismatch])
+
+    blocked = read_section(factory, "Blocked", "Running")
+    assert "The branch has moved" in blocked
+    assert "Pull request and demo: current, waiting on you" in blocked
+
+
+def test_a_branch_without_a_story_shows_no_path(factory):
+    stray = {"story_id": None, "detail": "Branch story-9 belongs to no story"}
+    ledger.record_drift(factory.runner, [stray])
+
+    blocked = read_section(factory, "Blocked", "Running")
+    assert "Branch story-9 belongs to no story" in blocked
+    assert "Check against decisions" not in blocked
 
 
 def test_a_queued_story_says_when_the_runner_is_off(story, logins):

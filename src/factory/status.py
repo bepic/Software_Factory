@@ -98,7 +98,7 @@ group by epic.id order by epic.id
 """
 
 STOPPED_JOBS = """
-select state.job_id, state.name, state.stage, state.state,
+select state.job_id, state.name, state.stage, state.state, state.fix_round,
     verdict.reason, verdict.evidence, verdict.recorded_at,
     job.stage_if_declined
 from factory.story_state state
@@ -109,7 +109,7 @@ where state.state in ('blocked', 'waiting_on_owner') order by verdict.recorded_a
 """
 
 RUNNING = """
-select state.name, state.stage, state.fix_round, state.claimed_at,
+select state.name, state.stage, state.state, state.fix_round, state.claimed_at,
     agent.name as agent
 from factory.story_state state
 left join factory.run on run.job_id = state.job_id and run.outcome is null
@@ -118,21 +118,26 @@ where state.state = 'claimed' order by state.claimed_at
 """
 
 QUEUED = """
-select name, stage from factory.story_state state
+select name, stage, state.state, fix_round from factory.story_state state
 where state.state = 'queued' and not exists (
     select from factory.drift_flag flag
     where flag.story_id = state.story_id and flag.resolved_at is null
 ) order by job_id
 """
 
+# A queued job is held back while its story has a flag, so it shows as blocked.
 DRIFT = """
-select story.name, flag.detail, flag.found_at
-from factory.drift_flag flag left join factory.entity story on story.id = flag.story_id
+select story.name, story.stage, story.fix_round,
+    case story.state when 'queued' then 'blocked' else story.state end as state,
+    flag.detail, flag.found_at
+from factory.drift_flag flag
+left join factory.story_state story on story.story_id = flag.story_id
 where flag.resolved_at is null order by flag.id
 """
 
 DONE = """
-select state.name, state.merged, event.happened_at,
+select state.name, state.stage, state.state, state.fix_round,
+    state.merged, event.happened_at,
     version.body ->> 'before' as before, version.body ->> 'after' as after,
     (select evidence ->> 'pull_request' from factory.verdict
      join factory.job on job.id = verdict.job_id
