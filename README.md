@@ -8,20 +8,27 @@ The design is in [docs/v1.md](docs/v1.md). The code rules are in
 You need Docker and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-cp .env.example .env
+passwords=../software-factory.env
+cp .env.example $passwords && chmod 600 $passwords
 for login in admin owner runner agent; do   # a separate password for each
-  sed -i.bak "s/change-me-$login/$(openssl rand -hex 16)/g" .env
+  sed -i.bak "s/change-me-$login/$(openssl rand -hex 16)/g" $passwords
 done
-rm .env.bak
-docker compose up -d --wait
-uv run --env-file .env factory migrate
+rm $passwords.bak
+docker compose --env-file ../software-factory.env up -d --wait
+alias factory="uv run --env-file ../software-factory.env factory"
+factory migrate
 ```
+
+The passwords stay outside this folder because agents can read what is in it, and
+the owner's password approves work. The factory won't start an agent if it finds
+them here. Put the `alias` line in your shell's startup file to keep it, and run
+`factory` from this folder.
 
 Add yourself and a workstream, which is what costs are counted towards:
 
 ```sh
-uv run --env-file .env factory register person "Your name"
-uv run --env-file .env factory register workstream "Factory"
+factory register person "Your name"
+factory register workstream "Factory"
 ```
 
 The agents run in [Claude Code](https://code.claude.com/docs) and
@@ -32,14 +39,14 @@ once with `claude`, `opencode auth login` and `gh auth login`.
 ## Run
 
 ```sh
-uv run --env-file .env factory plan "Factory"   # talk to the planner
-uv run --env-file .env factory run              # do every queued job, then stop
+factory plan "Factory"  # talk to the planner
+factory run  # do every queued job, then stop
 ```
 
 ```sh
-uv run --env-file .env factory status                  # open the status page
-uv run --env-file .env factory approve p12             # items are on the page
-uv run --env-file .env factory decline j7 "Too slow"
+factory status  # open the status page
+factory approve p12  # items are on the page
+factory decline j7 "Too slow"
 ```
 
 The page is written again after every step, to the `status_page` path in
@@ -56,11 +63,11 @@ Give each epic three example outcomes. They stay out of the status page and out
 of what the other agents are given.
 
 ```sh
-uv run --env-file .env factory add-example "Epic name" "What should happen"
-uv run --env-file .env factory check-examples "Epic name"   # writes the tests
-uv run --env-file .env factory show e3                      # read one yourself
-uv run --env-file .env factory approve e3
-uv run --env-file .env factory check-examples "Epic name"   # runs them
+factory add-example "Epic name" "What should happen"
+factory check-examples "Epic name"  # writes the tests
+factory show e3  # read one yourself
+factory approve e3
+factory check-examples "Epic name"  # runs them
 ```
 
 ## Test
