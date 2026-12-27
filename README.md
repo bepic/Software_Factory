@@ -21,8 +21,11 @@ factory migrate
 
 The passwords stay outside this folder because agents can read what is in it, and
 the owner's password approves work. The factory won't start an agent if it finds
-them here. Put the `alias` line in your shell's startup file to keep it, and run
-`factory` from this folder.
+them here.
+
+Put the `alias` line in your shell's startup file to keep it, and run `factory`
+from this folder. Without the alias, `factory` may start another program of that
+name. `type factory` shows which one you get.
 
 Add yourself and a workstream, which is what costs are counted towards:
 
