@@ -8,7 +8,11 @@ The design is in [docs/v1.md](docs/v1.md). The code rules are in
 You need Docker and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-cp .env.example .env          # then replace every password
+cp .env.example .env
+for login in admin owner runner agent; do   # a separate password for each
+  sed -i.bak "s/change-me-$login/$(openssl rand -hex 16)/g" .env
+done
+rm .env.bak
 docker compose up -d --wait
 uv run --env-file .env factory migrate
 ```
