@@ -220,7 +220,7 @@ def _show_group(title: str, content: str) -> str:
 
 def _show_goal(goal: dict[str, Any], efforts: Rows, stories: Rows) -> str:
     shown = _show_efforts(efforts, stories) or '<p class="soft">No efforts yet</p>'
-    return _show_group(goal["name"], _show_text(goal["body"]) + shown)
+    return _show_group(f"Goal: {goal['name']}", _show_text(goal["body"]) + shown)
 
 
 def _show_text(body: dict[str, Any]) -> str:
@@ -236,7 +236,7 @@ def _show_efforts(efforts: Rows, stories: Rows) -> str:
 def _show_effort(effort: dict[str, Any], stories: Rows) -> str:
     progress = _count_stories(stories) if stories else "No stories yet"
     return (
-        f"<h4>{escape(effort['name'])}</h4>{_show_text(effort['body'])}"
+        f"<h4>Effort: {escape(effort['name'])}</h4>{_show_text(effort['body'])}"
         f'<div class="soft">{progress}</div>{_show_stories(stories)}'
     )
 

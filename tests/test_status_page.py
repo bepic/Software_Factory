@@ -173,6 +173,18 @@ def test_a_duration_is_shown_in_its_largest_units(seconds, shown):
     assert _show_duration(timedelta(seconds=seconds)) == shown
 
 
+def test_goals_and_efforts_are_labeled(factory):
+    """The owner can't tell a goal from an effort."""
+    for kind, name in (("goal", "Harbor"), ("epic", "Lantern")):
+        draft = Draft(kind, name, {"text": "Why"}, "Needed")
+        proposal_id = ledger.propose_as_person(factory.owner, factory.person_id, draft)
+        ledger.approve_proposal(factory.owner, proposal_id, factory.person_id)
+
+    work = read_section(factory, "What we are building and why", "Waiting on you")
+    assert "Goal: Harbor" in work
+    assert "Effort: Lantern" in work
+
+
 def test_a_first_sentence_is_not_cut_at_an_abbreviation():
     """The outcome of an old story stops at "e.g."."""
     after = "Each step, e.g. the build, has a row. I can open it."
