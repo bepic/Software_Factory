@@ -99,7 +99,8 @@ def test_a_refused_proposal_is_explained_to_the_planner(plan):
 
     refusals = read_tasks(plan)[1]["proposal_results"]
     assert "no goal named" in refusals[0]
-    assert "story_is_complete" in refusals[1]
+    for part in ("before", "after", "demoable", "criteria"):
+        assert f"{part} must be" in refusals[1]
     assert shown[1:3] == refusals
 
 

@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from factory.story_parts import STORY_PARTS
+
 TARGET_KEPT = 200
 # The inputs that best say what a call was about, most telling first.
 TARGET_INPUTS = ("file_path", "filePath", "command", "pattern", "path")
@@ -35,6 +37,11 @@ VERDICT_SCHEMA = _object(
         "problems": _TEXTS,
     }
 )
+_BODY = {
+    "type": "object",
+    "description": "The body of a story needs all of these fields:\n"
+    + "\n".join(f"- {name}: {part.requirement}" for name, part in STORY_PARTS.items()),
+}
 PLAN_SCHEMA = _object(
     {
         "say": _TEXT,
@@ -45,7 +52,7 @@ PLAN_SCHEMA = _object(
                     "kind": {"type": "string", "enum": ["goal", "epic", "story"]},
                     "name": _TEXT,
                     "reason": _TEXT,
-                    "body": {"type": "object"},
+                    "body": _BODY,
                     "part_of": {"anyOf": [_ENTITY, {"type": "null"}]},
                     "built_on": {"type": "array", "items": _ENTITY},
                 }

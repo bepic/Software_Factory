@@ -10,6 +10,8 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from factory.story_parts import remove_owner_parts
+
 
 class NotInLedger(Exception):
     """The ledger has nothing by that id or name."""
@@ -162,6 +164,7 @@ def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, A
     context = _call(connection, "job_context", job_id=job_id)
     if context is None:
         raise NotInLedger(f"Job {job_id} does not exist.")
+    context["story"] = remove_owner_parts(context["story"])
     return context
 
 
