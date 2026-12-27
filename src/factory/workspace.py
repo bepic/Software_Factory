@@ -1,4 +1,4 @@
-"""One story's own copy of the repository, on its own branch."""
+"""A separate copy of the repository, on its own branch."""
 
 import hashlib
 import shutil
@@ -29,11 +29,11 @@ def matches_any(path: str, patterns: list[str]) -> bool:
 
 
 class Workspace:
-    def __init__(self, repository: Path, worktrees: Path, story_id: int) -> None:
+    def __init__(self, repository: Path, worktrees: Path, name: str) -> None:
         self.repository = repository
-        self.path = worktrees / f"story-{story_id}"
-        self.branch = f"story-{story_id}"
-        self.process_file = worktrees / f"story-{story_id}.agent.json"
+        self.path = worktrees / name
+        self.branch = name
+        self.process_file = worktrees / f"{name}.agent.json"
 
     def reset(self, commit: str) -> None:
         """Bring the files back to a commit, creating the workspace if needed."""

@@ -21,8 +21,9 @@ uv run --env-file .env factory register workstream "Factory"
 ```
 
 The agents run in [Claude Code](https://code.claude.com/docs) and
-[opencode](https://opencode.ai/docs). Install both, then sign in once with
-`claude` and `opencode auth login`.
+[opencode](https://opencode.ai/docs), and pull requests go through the
+[GitHub command line](https://cli.github.com). Install all three, then sign in
+once with `claude`, `opencode auth login` and `gh auth login`.
 
 ## Run
 
@@ -31,9 +32,32 @@ uv run --env-file .env factory plan "Factory"   # talk to the planner
 uv run --env-file .env factory run              # do every queued job, then stop
 ```
 
+```sh
+uv run --env-file .env factory status                  # open the status page
+uv run --env-file .env factory approve p12             # items are on the page
+uv run --env-file .env factory decline j7 "Too slow"
+```
+
+The page is written again after every step, to the `status_page` path in
+`factory.toml`. Reload it to see progress. `factory status` also marks
+everything on it as seen.
+
 If `factory run` is killed, run it again and it carries on. The agents, their
 models and their limits are in `factory.toml`, and their instructions are in
 `agents/`.
+
+### Hidden examples
+
+Give each epic three example outcomes. They stay out of the status page and out
+of what the other agents are given.
+
+```sh
+uv run --env-file .env factory add-example "Epic name" "What should happen"
+uv run --env-file .env factory check-examples "Epic name"   # writes the tests
+uv run --env-file .env factory show e3                      # read one yourself
+uv run --env-file .env factory approve e3
+uv run --env-file .env factory check-examples "Epic name"   # runs them
+```
 
 ## Test
 

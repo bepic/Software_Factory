@@ -8,6 +8,7 @@ TOP = """runner_name = "laptop"
 repository = "project"
 worktrees = "worktrees"
 base_ref = "main"
+status_page = "status.html"
 max_changed_lines = 300
 uncounted_files = ["uv.lock"]
 """
@@ -15,6 +16,8 @@ COMMANDS = """[commands]
 install = ["true"]
 test = ["true"]
 lint = ["true"]
+warn_about_sizes = ["true"]
+fetch = ["true"]
 open_pull_request = ["true"]
 check_pull_request = ["true"]
 merge = ["true"]

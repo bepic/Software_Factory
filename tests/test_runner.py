@@ -1,168 +1,18 @@
 """Runs whole stories with stand-in agents, real git and real test runs."""
 
-import json
 import os
 import signal
 import subprocess
 import sys
 import time
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
-from psycopg.rows import dict_row
+from project import ADD, NEW_TEST, WRITE_CODE, WRITE_TEST, say, write_settings
 
 from factory import ledger
-from factory.config import AGENT_NAMES, AgentSettings, CommandSettings, Config
 from factory.runner import RunnerNameTaken, run_until_idle
 from factory.workspace import run_git
-
-NEW_TEST = """import calculator
-
-
-def test_adds():
-    add = getattr(calculator, "add", None)
-    assert add is not None, "calculator can't add"
-    assert add(1, 2) == 3
-"""
-ADD = "def add(first, second):\n    return first + second\n"
-WRITE_TEST = {"write": {"tests/acceptance/test_add.py": NEW_TEST}}
-WRITE_CODE = {"write": {"calculator.py": ADD}}
-GOOD_SCRIPT = {"test_writing": [WRITE_TEST], "building": [WRITE_CODE]}
-PYTHON = [sys.executable, "-B", "-m"]
-
-
-def say(verdict, reason="Because", problems=()):
-    answer = {"verdict": verdict, "reason": reason, "problems": list(problems)}
-    return {"say": [{"answer": answer}]}
-
-
-class Factory:
-    """A small project, the runner's settings for it, and shortcuts for tests."""
-
-    def __init__(self, folder: Path, runner, owner, person_id) -> None:
-        self.folder = folder
-        self.runner = runner
-        self.owner = owner
-        self.person_id = person_id
-        self.repository = folder / "project"
-        self._create_project()
-        self.config = self._describe_config()
-
-    def _create_project(self) -> None:
-        files = {
-            "calculator.py": "",
-            "tests/test_existing.py": "def test_existing():\n    assert True\n",
-            "pytest.ini": "[pytest]\npythonpath = .\naddopts = -p no:cacheprovider\n",
-            "ruff.toml": "",
-            ".gitignore": "__pycache__/\n.ruff_cache/\n",
-        }
-        for path, text in files.items():
-            (self.repository / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.repository / path).write_text(text)
-        run_git(self.repository, "init", "--quiet", "--initial-branch=main")
-        run_git(self.repository, "add", "--all")
-        run_git(self.repository, "commit", "--quiet", "--message", "Start")
-
-    def _describe_config(self) -> Config:
-        nothing = [sys.executable, "-c", ""]
-        merge = ["git", "-c", "user.name=Test", "-c", "user.email=test@localhost"]
-        merge += ["-C", "{repository}", "merge", "--no-ff", "--no-edit", "{branch}"]
-        commands = CommandSettings(
-            install=nothing,
-            test=[*PYTHON, "pytest", "-c", "pytest.ini", "--junitxml={report}"],
-            lint=[*PYTHON, "ruff", "check", "--config", "ruff.toml"],
-            open_pull_request=nothing,
-            check_pull_request=nothing,
-            merge=merge,
-            time_limit_seconds=30,
-        )
-        can_change = {"test_writer": ["tests/acceptance/*"], "lead": ["*"]}
-        locked = ["tests/acceptance/*", "*conftest.py", "*pytest.ini", "*ruff.toml"]
-        agents = {
-            name: AgentSettings(
-                tool="stand-in",
-                model="none",
-                billing="subscription",
-                command=[
-                    sys.executable,
-                    str(Path(__file__).with_name("stand_in_agent.py")),
-                    str(self.folder),
-                ],
-                time_limit_seconds=30,
-                cost_cap_usd=Decimal(1),
-                can_change=can_change.get(name, []),
-                cannot_change=locked if name == "lead" else [],
-            )
-            for name in AGENT_NAMES
-        }
-        return Config(
-            runner_name="test runner",
-            repository=self.repository,
-            worktrees=self.folder / "worktrees",
-            base_ref="main",
-            max_changed_lines=300,
-            uncounted_files=[],
-            commands=commands,
-            agents=agents,
-        )
-
-    def run(self, **script) -> None:
-        self.write_script(**script)
-        run_until_idle(self.runner, self.config)
-
-    def write_script(self, **script) -> None:
-        (self.folder / "script.json").write_text(json.dumps(GOOD_SCRIPT | script))
-
-    def change_command(self, name, command) -> None:
-        # The settings are frozen so that the runner can't change them.
-        object.__setattr__(self.config.commands, name, command)
-
-    def change_agent(self, name, **settings) -> None:
-        for setting, value in settings.items():
-            object.__setattr__(self.config.agents[name], setting, value)
-
-    def answer(self, approved, reason="My answer") -> None:
-        job = self.list_jobs()[-1]
-        ledger.answer_job(self.owner, job["id"], self.person_id, approved, reason)
-
-    def list_jobs(self) -> list[dict]:
-        return self.read("select * from factory.job order by id")
-
-    def list_runs(self) -> list[dict]:
-        return self.read("select * from factory.run order by id")
-
-    def list_stages(self) -> list[tuple]:
-        return [
-            (job["stage"], job["fix_round"], job["state"]) for job in self.list_jobs()
-        ]
-
-    def last_verdict(self) -> dict:
-        return self.read("select * from factory.verdict order by id")[-1]
-
-    def list_tasks(self, stage) -> list[dict]:
-        lines = (self.folder / "tasks.jsonl").read_text().splitlines()
-        entries = [json.loads(line) for line in lines]
-        return [entry for entry in entries if entry["stage"] == stage]
-
-    def read(self, query) -> list[dict]:
-        with self.runner.cursor(row_factory=dict_row) as cursor:
-            return cursor.execute(query).fetchall()
-
-
-@pytest.fixture
-def factory(tmp_path, runner, owner, person_id):
-    return Factory(tmp_path, runner, owner, person_id)
-
-
-@pytest.fixture
-def story(owner, person_id, factory):
-    """A story that needs no demo, so it can run from start to merge."""
-    body = {"criteria": ["Adds"], "demoable": False, "before": "No", "after": "Yes"}
-    draft = ledger.Draft("story", "Add numbers", body, "Needed")
-    proposal_id = ledger.propose_as_person(owner, person_id, draft)
-    ledger.approve_proposal(owner, proposal_id, person_id)
-    return factory
 
 
 def test_a_story_goes_from_approval_to_merge(story):
@@ -433,6 +283,7 @@ def test_nothing_is_built_on_failing_tests(story):
     [
         ("install", ("architecture_check", 0, "blocked")),
         ("open_pull_request", ("demo", 0, "blocked")),
+        ("check_pull_request", ("demo", 0, "blocked")),
         ("merge", ("merging", 0, "blocked")),
     ],
 )
@@ -451,7 +302,8 @@ def test_a_merge_that_did_nothing_is_not_believed(story):
 
 
 def test_failing_pull_request_checks_go_back_to_the_lead(story):
-    story.change_command("check_pull_request", ["no-such-command"])
+    failing = [sys.executable, "-c", "raise SystemExit(1)"]
+    story.change_command("check_pull_request", failing)
     story.run(building=[WRITE_CODE, {"write": {"calculator.py": ADD + "\n"}}])
 
     assert ("demo", 0, "failed") in story.list_stages()
@@ -482,7 +334,7 @@ def test_a_killed_runner_resumes_where_it_left_off(story, logins):
     spend = [{"usage": {"input_tokens": 42}}]
     story.write_script(building=[half_done | {"say": spend, "sleep": 60}, WRITE_CODE])
     settings = write_settings(story.folder / "factory.toml", story.config)
-    command = [sys.executable, "-m", "factory.command", "run", "--config", settings]
+    command = [sys.executable, "-m", "factory.command", "--config", settings, "run"]
     environment = os.environ | {"FACTORY_RUNNER_URL": logins.runner}
 
     first = subprocess.Popen(command, env=environment)
@@ -499,29 +351,6 @@ def test_a_killed_runner_resumes_where_it_left_off(story, logins):
     interrupted = story.list_runs()[2]
     assert (interrupted["outcome"], interrupted["input_tokens"]) == ("killed", 42)
     assert "junk.py" not in run_git(story.repository, "ls-tree", "-r", "main")
-
-
-def write_settings(path: Path, config: Config) -> str:
-    """Write settings as TOML, whose lists and strings match JSON's."""
-    lines = []
-
-    def add(settings) -> None:
-        for name, value in vars(settings).items():
-            if isinstance(value, Decimal):
-                lines.append(f"{name} = {value}")
-            elif isinstance(value, Path):
-                lines.append(f"{name} = {json.dumps(str(value))}")
-            elif name not in ("commands", "agents"):
-                lines.append(f"{name} = {json.dumps(value)}")
-
-    add(config)
-    lines.append("[commands]")
-    add(config.commands)
-    for name, agent in config.agents.items():
-        lines.append(f"[agents.{name}]")
-        add(agent)
-    path.write_text("\n".join(lines))
-    return str(path)
 
 
 def wait_until(is_true, seconds=30) -> None:

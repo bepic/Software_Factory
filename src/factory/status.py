@@ -1,0 +1,192 @@
+"""Reads everything the status page shows."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+import psycopg
+
+from factory.ledger import read_rows
+
+CHANGES_SHOWN = 40
+DONE_SHOWN = 15
+
+Rows = list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class Status:
+    viewed_at: datetime | None
+    runner_is_on: bool
+    proposals: Rows
+    examples_to_confirm: Rows
+    stopped_jobs: Rows
+    running: Rows
+    queued: Rows
+    drift: Rows
+    done: Rows
+    changes: Rows
+    examples: Rows
+    story_costs: Rows
+    workstream_costs: Rows
+    stage_costs: Rows
+
+
+def read_status(connection: psycopg.Connection) -> Status:
+    # One snapshot, so the page never mixes two moments.
+    with connection.transaction():
+        connection.execute("set transaction isolation level repeatable read")
+        marks = read_rows(connection, "select viewed_at from factory.view_mark")
+        viewed_at = marks[0]["viewed_at"] if marks else None
+        return Status(
+            viewed_at=viewed_at,
+            runner_is_on=read_rows(connection, RUNNER_IS_ON)[0]["is_on"],
+            proposals=read_rows(connection, PROPOSALS),
+            examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),
+            stopped_jobs=read_rows(connection, STOPPED_JOBS),
+            running=read_rows(connection, RUNNING),
+            queued=read_rows(connection, QUEUED),
+            drift=read_rows(connection, DRIFT),
+            done=read_rows(connection, DONE, [DONE_SHOWN]),
+            changes=read_rows(connection, CHANGES, [viewed_at, CHANGES_SHOWN]),
+            examples=read_rows(connection, EXAMPLES),
+            story_costs=read_rows(connection, _group_costs(STORY_NAME)),
+            workstream_costs=read_rows(
+                connection, _group_costs("coalesce(cost.workstream, 'None')")
+            ),
+            stage_costs=read_rows(
+                connection, _group_costs("replace(cost.stage, '_', ' ')")
+            ),
+        )
+
+
+RUNNER_IS_ON = """
+select exists (
+    select from pg_locks
+    where locktype = 'advisory' and granted
+        and database = (select oid from pg_database
+                        where datname = current_database())
+        and classid = (hashtext('factory runner')::bigint & 4294967295)::oid
+) as is_on
+"""
+
+PROPOSALS = """
+select proposal.id, proposal.kind, proposal.name, proposal.body, proposal.reason,
+    proposal.proposed_at, author.name as author, replaced.body as replaced_body
+from factory.proposal
+join factory.entity author on author.id = proposal.proposed_by_id
+left join factory.entity_version replaced on replaced.id = proposal.replaces_version_id
+where proposal.state = 'pending' order by proposal.id
+"""
+
+# The page never shows an example or its test, because agents can read files.
+EXAMPLES_TO_CONFIRM = """
+select example.id, epic.name as epic
+from factory.example_outcome example
+join factory.entity epic on epic.id = example.epic_id
+where example.test is not null and example.confirmed_by_id is null
+order by example.id
+"""
+
+EXAMPLES = """
+select epic.name as epic, count(*) as total,
+    count(*) filter (where passed) as passed,
+    count(*) filter (where not passed) as failed
+from factory.example_outcome example
+join factory.entity epic on epic.id = example.epic_id
+group by epic.id order by epic.id
+"""
+
+STOPPED_JOBS = """
+select state.job_id, state.name, state.stage, state.state,
+    verdict.reason, verdict.evidence, verdict.recorded_at,
+    job.stage_if_declined
+from factory.story_state state
+join factory.job on job.id = state.job_id
+join lateral (select * from factory.verdict where job_id = state.job_id
+              order by id desc limit 1) verdict on true
+where state.state in ('blocked', 'waiting_on_owner') order by verdict.recorded_at
+"""
+
+RUNNING = """
+select state.name, state.stage, state.fix_round, state.claimed_at,
+    agent.name as agent
+from factory.story_state state
+left join factory.run on run.job_id = state.job_id and run.outcome is null
+left join factory.entity agent on agent.id = run.agent_id
+where state.state = 'claimed' order by state.claimed_at
+"""
+
+QUEUED = """
+select name, stage from factory.story_state state
+where state.state = 'queued' and not exists (
+    select from factory.drift_flag flag
+    where flag.story_id = state.story_id and flag.resolved_at is null
+) order by job_id
+"""
+
+DRIFT = """
+select story.name, flag.detail, flag.found_at
+from factory.drift_flag flag left join factory.entity story on story.id = flag.story_id
+where flag.resolved_at is null order by flag.id
+"""
+
+DONE = """
+select state.name, state.merged, event.happened_at,
+    version.body ->> 'before' as before, version.body ->> 'after' as after,
+    (select evidence ->> 'pull_request' from factory.verdict
+     join factory.job on job.id = verdict.job_id
+     where job.story_id = state.story_id and evidence ? 'pull_request'
+     order by verdict.id desc limit 1) as pull_request
+from factory.story_state state
+join lateral (select happened_at from factory.job_event
+              where job_id = state.job_id order by id desc limit 1) event on true
+join lateral (select body from factory.entity_version
+              where entity_id = state.story_id
+              order by number desc limit 1) version on true
+where state.finished order by event.happened_at desc limit %s
+"""
+
+CHANGES = """
+select * from (
+    select proposed_at as at, proposal.kind || ' "' || proposal.name || '"' as subject,
+        'proposed by ' || author.name as what
+    from factory.proposal join factory.entity author on author.id = proposed_by_id
+    union all
+    select decided_at, kind || ' "' || proposal.name || '"',
+        proposal.state || coalesce(': ' || decision_reason, '')
+    from factory.proposal where decided_at is not null
+    union all
+    select recorded_at, 'story "' || story.name || '"',
+        replace(job.stage, '_', ' ') || ' ' || replace(verdict.result, '_', ' ')
+            || ': ' || verdict.reason
+    from factory.verdict join factory.job on job.id = verdict.job_id
+    join factory.entity story on story.id = job.story_id
+    union all
+    select found_at, coalesce('story "' || story.name || '"', 'git'), detail
+    from factory.drift_flag flag
+    left join factory.entity story on story.id = flag.story_id
+) change
+where change.at > coalesce(%s, '-infinity'::timestamptz)
+order by change.at desc limit %s
+"""
+
+STORY_NAME = """(select story.name from factory.entity story
+    where story.id = cost.subject_id and story.kind = 'story')"""
+
+
+def _group_costs(name: str) -> str:
+    # The name is one of the fixed expressions above, never someone's input.
+    return f"""
+    select name, sum(tokens) as tokens,
+        sum(cost_usd) filter (where billing = 'subscription') as subscription_usd,
+        sum(cost_usd) filter (where billing = 'token_billed') as charged_usd,
+        sum(cost_usd) filter (where spent_on = 'merged') as merged,
+        sum(cost_usd) filter (where spent_on = 'in progress') as in_progress,
+        sum(cost_usd) filter (where spent_on = 'planning') as planning,
+        sum(cost_usd) filter (where spent_on = 'fix rounds') as fix_rounds,
+        sum(cost_usd) filter (where spent_on = 'lost') as lost,
+        sum(cost_usd) filter (where spent_on = 'abandoned') as abandoned
+    from (select {name} as name, cost.* from factory.run_cost cost) named
+    where name is not null group by name order by sum(cost_usd) desc, name
+    """

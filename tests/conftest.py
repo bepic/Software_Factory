@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import psycopg
 import pytest
+from project import Factory
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
@@ -114,3 +115,18 @@ def story_id(owner, person_id):
     return owner.execute(
         "select entity_id from factory.entity_version where id = %s", [version_id]
     ).fetchone()[0]
+
+
+@pytest.fixture
+def factory(tmp_path, runner, owner, person_id):
+    return Factory(tmp_path, runner, owner, person_id)
+
+
+@pytest.fixture
+def story(owner, person_id, factory):
+    """A story that needs no demo, so it can run from start to merge."""
+    body = {"criteria": ["Adds"], "demoable": False, "before": "No", "after": "Yes"}
+    draft = ledger.Draft("story", "Add numbers", body, "Needed")
+    proposal_id = ledger.propose_as_person(owner, person_id, draft)
+    ledger.approve_proposal(owner, proposal_id, person_id)
+    return factory

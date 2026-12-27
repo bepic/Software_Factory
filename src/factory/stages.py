@@ -9,7 +9,9 @@ from factory.checks import (
     run_project_command,
     run_tests,
 )
+from factory.github import CHECKS_FAILED
 from factory.ledger import NextJob, Result
+from factory.processes import CommandResult
 from factory.reports import (
     UnreadableReport,
     explain_bad_first_failure,
@@ -41,7 +43,7 @@ def write_tests(step: Step) -> Result:
     commit = step.workspace.commit(f"Test: {step.context['story_name']}")
     locked = step.workspace.hash_files(work.changes)
     try:
-        _, cases = run_tests(step, list(locked))
+        _, cases = run_tests(step.config, step.workspace, list(locked))
     except UnreadableReport as problem:
         return _reject_tests(step, [str(problem)])
     problems = explain_bad_first_failure(cases, already_passing) + _lint(step)
@@ -77,7 +79,10 @@ def build(step: Step) -> Result:
     changed_lines = step.workspace.count_changed_lines(
         config.base_ref, config.uncounted_files
     )
-    evidence = {"changed_lines": changed_lines}
+    sizes = run_project_command(
+        config, step.workspace, config.commands.warn_about_sizes
+    )
+    evidence = {"changed_lines": changed_lines, "size_warnings": sizes.output}
     asked_before = step.find_evidence("asked_about_size")
     if changed_lines > config.max_changed_lines and not asked_before:
         return Result(
@@ -116,11 +121,11 @@ def review(step: Step) -> Result:
 
 def prepare_demo(step: Step) -> Result:
     commands = step.config.commands
-    opened = run_github_command(step, commands.open_pull_request)
+    opened = _run_github(step, commands.open_pull_request)
     if opened.exit_code != 0:
         raise CannotContinue(f"Opening the pull request failed: {opened.output}")
-    checked = run_github_command(step, commands.check_pull_request)
-    if checked.exit_code != 0:
+    checked = _run_github(step, commands.check_pull_request)
+    if checked.exit_code == CHECKS_FAILED:
         return send_back(
             step,
             "building",
@@ -128,8 +133,16 @@ def prepare_demo(step: Step) -> Result:
             [checked.output],
             step.start_commit,
         )
+    if checked.exit_code != 0:
+        raise CannotContinue(
+            f"The pull request's checks gave no result: {checked.output}"
+        )
     story = step.context["story"]
-    evidence = {"before": story["before"], "after": story["after"]}
+    evidence = {
+        "before": story["before"],
+        "after": story["after"],
+        "pull_request": (opened.output.splitlines() or [""])[-1],
+    }
     if story["demoable"]:
         return Result(
             "waiting_on_owner",
@@ -152,7 +165,7 @@ def merge(step: Step) -> Result:
     repository, base_ref = step.config.repository, step.config.base_ref
     # A runner killed right after merging comes back here with nothing to do.
     if not contains_commit(repository, base_ref, step.start_commit):
-        merged = run_github_command(step, step.config.commands.merge)
+        merged = _run_github(step, step.config.commands.merge)
         if merged.exit_code != 0:
             raise CannotContinue(f"Merging failed: {merged.output}")
         if not contains_commit(repository, base_ref, step.start_commit):
@@ -191,6 +204,12 @@ def answer_rejected_run(step: Step, reason: str) -> Result:
     return block(step, reason)
 
 
+def _run_github(step: Step, command: list[str]) -> CommandResult:
+    return run_github_command(
+        step.config, step.workspace, command, step.context["story_name"]
+    )
+
+
 def _reject_tests(step: Step, problems: list[str]) -> Result:
     return send_back(
         step,
@@ -203,7 +222,7 @@ def _reject_tests(step: Step, problems: list[str]) -> Result:
 
 def _confirm_existing_tests_pass(step: Step) -> set[str]:
     try:
-        result, cases = run_tests(step, [])
+        result, cases = run_tests(step.config, step.workspace, [])
     except UnreadableReport as problem:
         raise CannotContinue(f"The existing tests did not run: {problem}") from problem
     # Test tools report an error when a new project has no tests yet.
@@ -217,8 +236,8 @@ def _find_build_problems(step: Step) -> list[str]:
     if step.workspace.hash_files(list(locked)) != locked:
         return ["A locked test was changed"]
     try:
-        install(step)
-        result, cases = run_tests(step, [])
+        install(step.config, step.workspace)
+        result, cases = run_tests(step.config, step.workspace, [])
     except (CannotContinue, UnreadableReport) as problem:
         return [str(problem)]
     problems = list_broken(cases)
@@ -231,5 +250,5 @@ def _find_build_problems(step: Step) -> list[str]:
 
 
 def _lint(step: Step) -> list[str]:
-    result = run_project_command(step, step.config.commands.lint)
+    result = run_project_command(step.config, step.workspace, step.config.commands.lint)
     return [] if result.exit_code == 0 else [f"The linter failed: {result.output}"]
