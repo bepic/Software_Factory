@@ -38,16 +38,22 @@ def read_status(connection: psycopg.Connection) -> Status:
         connection.execute("set transaction isolation level repeatable read")
         marks = read_rows(connection, "select viewed_at from factory.view_mark")
         viewed_at = marks[0]["viewed_at"] if marks else None
+        stopped_jobs = read_rows(connection, STOPPED_JOBS)
+        running = read_rows(connection, RUNNING)
+        queued = read_rows(connection, QUEUED)
+        drift = read_rows(connection, DRIFT)
+        done = read_rows(connection, DONE, [DONE_SHOWN])
+        _add_attempts(connection, stopped_jobs + running + queued + drift + done)
         return Status(
             viewed_at=viewed_at,
             runner_is_on=read_rows(connection, RUNNER_IS_ON)[0]["is_on"],
             proposals=read_rows(connection, PROPOSALS),
             examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),
-            stopped_jobs=read_rows(connection, STOPPED_JOBS),
-            running=read_rows(connection, RUNNING),
-            queued=read_rows(connection, QUEUED),
-            drift=read_rows(connection, DRIFT),
-            done=read_rows(connection, DONE, [DONE_SHOWN]),
+            stopped_jobs=stopped_jobs,
+            running=running,
+            queued=queued,
+            drift=drift,
+            done=done,
             changes=read_rows(connection, CHANGES, [viewed_at, CHANGES_SHOWN]),
             examples=read_rows(connection, EXAMPLES),
             story_costs=read_rows(connection, _group_costs(STORY_NAME)),
@@ -58,6 +64,16 @@ def read_status(connection: psycopg.Connection) -> Status:
                 connection, _group_costs("replace(cost.stage, '_', ' ')")
             ),
         )
+
+
+def _add_attempts(connection: psycopg.Connection, stories: Rows) -> None:
+    """Give each story the finished attempts at its steps, oldest first."""
+    story_ids = [story["story_id"] for story in stories]
+    attempts = read_rows(connection, ATTEMPTS, [story_ids])
+    for story in stories:
+        story["attempts"] = [
+            attempt for attempt in attempts if attempt["story_id"] == story["story_id"]
+        ]
 
 
 RUNNER_IS_ON = """
@@ -98,8 +114,8 @@ group by epic.id order by epic.id
 """
 
 STOPPED_JOBS = """
-select state.job_id, state.name, state.stage, state.state, state.fix_round,
-    verdict.reason, verdict.evidence, verdict.recorded_at,
+select state.story_id, state.job_id, state.name, state.stage, state.state,
+    state.fix_round, verdict.reason, verdict.evidence, verdict.recorded_at,
     job.stage_if_declined
 from factory.story_state state
 join factory.job on job.id = state.job_id
@@ -109,8 +125,8 @@ where state.state in ('blocked', 'waiting_on_owner') order by verdict.recorded_a
 """
 
 RUNNING = """
-select state.name, state.stage, state.state, state.fix_round, state.claimed_at,
-    agent.name as agent
+select state.story_id, state.name, state.stage, state.state, state.fix_round,
+    state.claimed_at, agent.name as agent
 from factory.story_state state
 left join factory.run on run.job_id = state.job_id and run.outcome is null
 left join factory.entity agent on agent.id = run.agent_id
@@ -118,7 +134,7 @@ where state.state = 'claimed' order by state.claimed_at
 """
 
 QUEUED = """
-select name, stage, state.state, fix_round from factory.story_state state
+select story_id, name, stage, state.state, fix_round from factory.story_state state
 where state.state = 'queued' and not exists (
     select from factory.drift_flag flag
     where flag.story_id = state.story_id and flag.resolved_at is null
@@ -127,7 +143,7 @@ where state.state = 'queued' and not exists (
 
 # A queued job is held back while its story has a flag, so it shows as blocked.
 DRIFT = """
-select story.name, story.stage, story.fix_round,
+select story.story_id, story.name, story.stage, story.fix_round,
     case story.state when 'queued' then 'blocked' else story.state end as state,
     flag.detail, flag.found_at
 from factory.drift_flag flag
@@ -136,7 +152,7 @@ where flag.resolved_at is null order by flag.id
 """
 
 DONE = """
-select state.name, state.stage, state.state, state.fix_round,
+select state.story_id, state.name, state.stage, state.state, state.fix_round,
     state.merged, event.happened_at,
     version.body ->> 'before' as before, version.body ->> 'after' as after,
     (select evidence ->> 'pull_request' from factory.verdict
@@ -150,6 +166,31 @@ join lateral (select body from factory.entity_version
               where entity_id = state.story_id
               order by number desc limit 1) version on true
 where state.finished order by event.happened_at desc limit %s
+"""
+
+# An attempt is a job the runner recorded a result for. The owner's answer is a
+# second verdict on the same job. An interrupted job is claimed again, so only its
+# first claim tells when the attempt started.
+ATTEMPTS = """
+select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
+    coalesce(verdict.evidence -> 'problems', '[]') as problems,
+    verdict.recorded_at - (
+        select min(happened_at) from factory.job_event
+        where job_id = job.id and to_state = 'claimed'
+    ) as duration,
+    answer.result as answer, answer.reason as answer_reason,
+    cost.subscription_usd, cost.charged_usd
+from factory.job
+join factory.verdict on verdict.job_id = job.id and verdict.given_by_id is null
+left join factory.verdict answer
+    on answer.job_id = job.id and answer.given_by_id is not null
+cross join lateral (
+    select sum(charged_cost_usd) as charged_usd,
+        sum(estimated_cost_usd) filter (where billing = 'subscription')
+            as subscription_usd
+    from factory.run where run.job_id = job.id
+) cost
+where job.story_id = any(%s::bigint[]) order by job.id
 """
 
 CHANGES = """

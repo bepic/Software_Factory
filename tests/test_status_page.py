@@ -1,23 +1,24 @@
 import re
 import sys
+from datetime import timedelta
 from decimal import Decimal
 
 import psycopg
 import pytest
-from project import ADD, WRITE_CODE, run_command
+from project import ADD, WRITE_CODE, run_command, say
 
 from factory import ledger
 from factory.ledger import Draft
 from factory.runner import run_until_idle
 from factory.stages import STAGES
 from factory.status import read_status
-from factory.status_page import STEP_NAMES, write_status_page
+from factory.status_page import STEP_NAMES, _show_duration, write_status_page
 
 
 def read_page(factory):
     write_status_page(factory.runner, factory.config.status_page)
     page = factory.config.status_page.read_text()
-    text = re.sub(r"<style>.*?</style>|<[^>]+>", " ", page, flags=re.S)
+    text = re.sub(r"<(style|script)>.*?</\1>|<[^>]+>", " ", page, flags=re.S)
     return " ".join(text.split())
 
 
@@ -126,8 +127,36 @@ def test_names_from_agents_cannot_add_markup(factory):
     write_status_page(factory.runner, factory.config.status_page)
 
     page = factory.config.status_page.read_text()
-    assert "<script" not in page
+    # The page has one script of its own.
+    assert page.count("<script") == 1
+    assert "<script>x" not in page
     assert "<img" not in page
+
+
+def test_what_an_attempt_recorded_cannot_add_markup(story):
+    markup = "<img src=x>"
+    story.run(building=[say("ask_owner", markup, [markup])])
+    story.answer(approved=True, reason=markup)
+    write_status_page(story.runner, story.config.status_page)
+
+    page = story.config.status_page.read_text()
+    assert "<img" not in page
+    opened = page.split("Attempt 1: Asked you", 1)[1].split("</details>", 1)[0]
+    assert opened.count("&lt;img src=x&gt;") == 3
+
+
+@pytest.mark.parametrize(
+    ("seconds", "shown"),
+    [
+        (0.2, "0 s"),
+        (59.7, "1 min 0 s"),
+        (185, "3 min 5 s"),
+        (3599.8, "1 h 0 min"),
+        (90000, "25 h 0 min"),
+    ],
+)
+def test_a_duration_is_shown_in_its_largest_units(seconds, shown):
+    assert _show_duration(timedelta(seconds=seconds)) == shown
 
 
 def test_costs_separate_progress_from_waste(owner, person_id, factory):
