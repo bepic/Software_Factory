@@ -2,12 +2,14 @@
 
 import json
 import os
+import pwd
 import signal
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -29,6 +31,8 @@ LEDGER_SECRETS = (
 )
 # These let their holder push or merge.
 GITHUB_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN")
+# An agent gets the one its own tool needs. The project's commands get none.
+AGENT_SIGN_INS = ("CLAUDE_CODE_OAUTH_TOKEN", "OPENCODE_AUTH_CONTENT")
 
 VERDICTS = ("passed", "failed", "ask_owner")
 
@@ -69,6 +73,8 @@ class AgentCommand:
     command: list[str]
     directory: Path
     environment: dict[str, str]
+    # Whose rights the agent has. Empty means the runner's own.
+    user: str
     time_limit_seconds: float
     cost_cap_usd: Decimal
     # Notes the process on disk, so a restarted runner can stop a leftover one.
@@ -81,11 +87,21 @@ def environment_without(*names: str) -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name not in hidden}
 
 
+def environment_for_agents(user: str, sign_in: str = "") -> dict[str, str]:
+    """The environment for an agent, or for code that an agent may have written."""
+    unused = [name for name in AGENT_SIGN_INS if name != sign_in]
+    environment = environment_without(*LEDGER_SECRETS, *GITHUB_SECRETS, *unused)
+    if user:
+        environment |= {"HOME": pwd.getpwnam(user).pw_dir, "USER": user}
+    return environment
+
+
 def run_command(
     command: list[str],
     directory: Path,
     environment: dict[str, str],
     time_limit_seconds: float,
+    user: str = "",
 ) -> CommandResult:
     """Run a command to its end. A timeout counts as a failure."""
     # Files rather than pipes: a leftover child holding a pipe would hang us.
@@ -99,6 +115,7 @@ def run_command(
                 stdout=output,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                **_rights_of(user),
             )
         except OSError as problem:
             return CommandResult(COULD_NOT_START, str(problem))
@@ -110,6 +127,7 @@ def run_command(
             note = f"\nStopped after {time_limit_seconds} seconds."
         finally:
             _stop_group(process)
+            _stop_everything_of(user)
         return CommandResult(exit_code, _read_end(output) + note)
 
 
@@ -137,6 +155,7 @@ def run_agent[Reply](
                 stdout=subprocess.PIPE,
                 stderr=errors,
                 start_new_session=True,
+                **_rights_of(agent.user),
             )
         except OSError as problem:
             raise UnusableAnswer(f"The agent did not start: {problem}") from problem
@@ -153,6 +172,7 @@ def run_agent[Reply](
                 raise LimitReached(f"Stopped after {agent.time_limit_seconds} seconds")
         finally:
             _stop_group(process)
+            _stop_everything_of(agent.user)
             process.stdout.close()
             agent.process_file.unlink(missing_ok=True)
         if exit_code != 0 or answer is None:
@@ -301,6 +321,36 @@ def _kill_group(process: subprocess.Popen) -> None:
     except (ProcessLookupError, PermissionError):
         # Nothing is left. macOS reports a group of finished processes this way.
         return
+
+
+def _rights_of(user: str) -> dict[str, Any]:
+    if not user:
+        return {}
+    group = pwd.getpwnam(user).pw_gid
+    return {"user": user, "group": group, "extra_groups": []}
+
+
+def _stop_everything_of(user: str) -> None:
+    """Stop what left its group, so nothing changes files while they are checked."""
+    if not user:
+        return
+    owner = pwd.getpwnam(user).pw_uid
+    # Again until none are left, because a process can start another meanwhile.
+    while running := list(_list_processes(owner)):
+        for number in running:
+            with suppress(ProcessLookupError):
+                os.kill(number, signal.SIGKILL)
+        time.sleep(0.01)
+
+
+def _list_processes(owner: int) -> Iterator[int]:
+    for folder in Path("/proc").glob("[0-9]*"):
+        # A process can end while we look at it.
+        with suppress(FileNotFoundError, ProcessLookupError):
+            status = (folder / "status").read_text()
+            is_finished = "\nState:\tZ" in status
+            if folder.stat().st_uid == owner and not is_finished:
+                yield int(folder.name)
 
 
 def _start_time(process_id: int) -> str:

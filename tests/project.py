@@ -87,6 +87,7 @@ class Factory:
                 tool="stand-in",
                 model="none",
                 billing="subscription",
+                sign_in="CLAUDE_CODE_OAUTH_TOKEN",
                 command=[
                     sys.executable,
                     str(Path(__file__).with_name("stand_in_agent.py")),
@@ -104,7 +105,9 @@ class Factory:
             repository=self.repository,
             worktrees=self.folder / "worktrees",
             base_ref="main",
+            agent_user="",
             status_page=self.folder / "status.html",
+            status_address="http://localhost",
             max_changed_lines=300,
             uncounted_files=[],
             commands=commands,

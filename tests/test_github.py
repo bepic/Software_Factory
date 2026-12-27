@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import factory.github
 from factory.workspace import run_git
 
 GH = """#!{python}
@@ -22,18 +23,16 @@ if arguments[:2] == ["pr", "merge"]:
     head = arguments[arguments.index("--match-head-commit") + 1]
     subprocess.run(["git", "-C", remote, "update-ref", "refs/heads/main", head],
                    check=True)
-if arguments[:2] == ["pr", "checks"] and not answers["checks"]:
-    sys.exit("no checks reported on the 'story-1' branch")
-if arguments[:2] == ["pr", "checks"]:
-    print(json.dumps(answers["checks"]))
 if arguments[:2] == ["pr", "list"]:
     print(json.dumps(answers["open"]))
 if arguments[:2] == ["pr", "create"]:
     print("https://github.com/a/b/pull/7")
-if arguments[:2] == ["pr", "view"]:
-    print(json.dumps({{"headRefOid": answers["head"]}}))
 if arguments[:2] == ["run", "list"]:
-    print('[{{"databaseId": 5}}]')
+    # One answer for each time it looks, and then the last one again.
+    looks = answers["checks"]
+    print(json.dumps(looks[0]))
+    answers["checks"] = looks[1:] or looks
+    (here / "answers").write_text(json.dumps(answers))
 if arguments[:2] == ["run", "view"]:
     print("test_adds failed")
 """
@@ -57,7 +56,7 @@ def github(tmp_path):
     program.chmod(0o755)
     head = run_git(folder, "rev-parse", "HEAD").strip()
 
-    def run(*arguments, checks=(), already_open=()):
+    def run(*arguments, checks=([],), already_open=()):
         answers = {"checks": list(checks), "open": list(already_open), "head": head}
         (tmp_path / "answers").write_text(json.dumps(answers))
         return subprocess.run(
@@ -92,24 +91,39 @@ def test_opening_again_reuses_the_open_pull_request(github):
     assert "create" not in github.read_calls()
 
 
-def test_passing_checks_pass(github):
-    checks = [{"name": "tests", "bucket": "pass"}, {"name": "x", "bucket": "skipping"}]
+def show_check(status, conclusion=""):
+    return [
+        {
+            "databaseId": 5,
+            "name": "Tests",
+            "status": status,
+            "conclusion": conclusion,
+        }
+    ]
 
-    assert github("check", "story-1", checks=checks).returncode == 0
+
+def test_it_waits_for_the_checks_to_start_and_pass(github):
+    looks = [[], show_check("in_progress"), show_check("completed", "success")]
+
+    assert github("check", "story-1", checks=looks).returncode == 0
+    assert github.head in github.read_calls()
 
 
 def test_failing_checks_show_their_output(github):
-    result = github("check", "story-1", checks=[{"name": "tests", "bucket": "fail"}])
+    result = github("check", "story-1", checks=[show_check("completed", "failure")])
 
     assert result.returncode == 1
-    assert "Failed: tests" in result.stdout
+    assert "Failed: Tests" in result.stdout
     assert "test_adds failed" in result.stdout
 
 
-def test_unfinished_checks_are_not_the_leads_fault(github):
-    result = github("check", "story-1", checks=[{"name": "tests", "bucket": "pending"}])
+def test_checks_that_never_start_are_not_the_leads_fault(monkeypatch):
+    monkeypatch.setattr(factory.github, "SECONDS_FOR_CHECKS_TO_APPEAR", 0)
+    monkeypatch.setattr(factory.github, "SECONDS_BETWEEN_LOOKS", 0)
+    monkeypatch.setattr(factory.github, "run", lambda *_: "[]")
 
-    assert result.returncode == 2
+    with pytest.raises(factory.github.GithubFailed, match="No checks started"):
+        factory.github.wait_for_checks("abc")
 
 
 def test_merging_updates_the_local_copy_of_main(github):

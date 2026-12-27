@@ -5,7 +5,9 @@ The design is in [docs/v1.md](docs/v1.md). The code rules are in
 
 ## Set up
 
-You need Docker and [uv](https://docs.astral.sh/uv/).
+You need Docker, or [Colima](https://colima.run) with `docker` and
+`docker-compose`. Everything else is in the container. Give Docker at least 4 GB
+of memory. It doesn't need to share any of your folders.
 
 ```sh
 passwords=../software-factory.env
@@ -14,49 +16,60 @@ for login in admin owner runner agent; do   # a separate password for each
   sed -i.bak "s/change-me-$login/$(openssl rand -hex 16)/g" $passwords
 done
 rm $passwords.bak
-docker compose --env-file ../software-factory.env up -d --wait
-alias factory="uv run --env-file ../software-factory.env factory"
-factory migrate
+./factory start      # builds the container, then starts the ledger and the page
+./factory migrate
 ```
 
-The passwords stay outside this folder because agents can read what is in it, and
-the owner's password approves work. The factory won't start an agent if it finds
-them here.
-
-Put the `alias` line in your shell's startup file to keep it, and run `factory`
-from this folder. Without the alias, `factory` may start another program of that
-name. `type factory` shows which one you get.
+Run `./factory start` again after you update this folder. `./factory stop` stops
+everything and keeps the data.
 
 Add yourself and a workstream, which is what costs are counted towards:
 
 ```sh
-factory register person "Your name"
-factory register workstream "Factory"
+./factory register person "Your name"
+./factory register workstream "Factory"
 ```
 
-The agents run in [Claude Code](https://code.claude.com/docs) and
-[opencode](https://opencode.ai/docs), and pull requests go through the
-[GitHub command line](https://cli.github.com). Install all three, then sign in
-once with `claude`, `opencode auth login` and `gh auth login`.
+### Sign in the agents
+
+Put these three in `../software-factory.env`:
+
+- `CLAUDE_CODE_OAUTH_TOKEN`: run `claude setup-token` and copy the token. It uses
+  your Claude plan and lasts a year.
+- `OPENCODE_AUTH_CONTENT`: run `opencode auth login` and choose GitHub Copilot.
+  Then copy the contents of `~/.local/share/opencode/auth.json` onto one line,
+  between single quotes. Leave out any other provider it lists.
+- `GH_TOKEN`: create a
+  [fine-grained token](https://github.com/settings/personal-access-tokens/new) for
+  this repository only. Allow it to read and write Contents and Pull requests, and
+  to read Actions.
+
+### What the agents can reach
+
+Agents, and the code they write, run in the `runner` container as a user with few
+rights. They can change the files of the story they work on, read the project, and
+log in to the ledger as an agent. They can use the network, which may include
+programs on your computer that accept connections. Each one also gets the sign-in
+of the tool it runs in, so code that the test writer or the lead starts could read
+your Claude token.
+
+They can't reach your computer's files, the owner's or the runner's login, or
+`GH_TOKEN`. The owner's commands run in a container of their own.
 
 ## Run
 
 ```sh
-factory plan "Factory"  # talk to the planner
-factory run  # do every queued job, then stop
+./factory plan "Factory"         # talk to the planner
+./factory run                    # do every queued job, then stop
+./factory approve p12            # items are on the status page
+./factory decline j7 "Too slow"
+./factory status                 # mark everything on the page as seen
 ```
 
-```sh
-factory status  # open the status page
-factory approve p12  # items are on the page
-factory decline j7 "Too slow"
-```
+The status page is at <http://127.0.0.1:8300>, on your computer only. It is written
+again after every step.
 
-The page is written again after every step, to the `status_page` path in
-`factory.toml`. Reload it to see progress. `factory status` also marks
-everything on it as seen.
-
-If `factory run` is killed, run it again and it carries on. The agents, their
+If `./factory run` is killed, run it again and it carries on. The agents, their
 models and their limits are in `factory.toml`, and their instructions are in
 `agents/`.
 
@@ -66,16 +79,17 @@ Give each epic three example outcomes. They stay out of the status page and out
 of what the other agents are given.
 
 ```sh
-factory add-example "Epic name" "What should happen"
-factory check-examples "Epic name"  # writes the tests
-factory show e3  # read one yourself
-factory approve e3
-factory check-examples "Epic name"  # runs them
+./factory add-example "Epic name" "What should happen"
+./factory check-examples "Epic name"  # writes the tests
+./factory show e3  # read one yourself
+./factory approve e3
+./factory check-examples "Epic name"  # runs them
 ```
 
 ## Test
 
 ```sh
+docker compose --env-file .env.example up --detach --wait test-ledger
 uv run pytest -n auto
 uv run ruff check && uv run ruff format --check
 ```

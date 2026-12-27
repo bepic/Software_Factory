@@ -1,17 +1,78 @@
-# Two servers, so a test run can never touch the real ledger.
+# Everything the factory needs. ./factory starts its commands.
+x-factory: &factory
+  image: software-factory
+  build: { context: ., dockerfile: container/Dockerfile }
+  init: true
+  security_opt: ["no-new-privileges"]
+  cap_drop: [ALL]
+
 services:
+  # The commands that start agents. The owner's login must never be here.
+  runner:
+    <<: *factory
+    profiles: [commands]
+    # Only what it takes to run agents as another user, and to stop them.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    environment:
+      FACTORY_REPOSITORY: ${FACTORY_REPOSITORY:-https://github.com/bepic/software_factory.git}
+      FACTORY_RUNNER_URL: postgresql://runner_login:${FACTORY_RUNNER_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_AGENT_URL: postgresql://agent_login:${FACTORY_AGENT_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_TEST_ADMIN_URL: postgresql://postgres:test@test-ledger:5432/postgres
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      OPENCODE_AUTH_CONTENT: ${OPENCODE_AUTH_CONTENT:-}
+      GH_TOKEN: ${GH_TOKEN:-}
+    volumes: ["work:/work", "page:/page", "cache:/home/agent/.cache"]
+    depends_on:
+      ledger: { condition: service_healthy }
+      test-ledger: { condition: service_healthy }
+
+  # The owner's commands. No agent ever runs in this container.
+  owner:
+    <<: *factory
+    profiles: [commands]
+    environment:
+      FACTORY_ADMIN_URL: postgresql://postgres:${FACTORY_ADMIN_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_OWNER_URL: postgresql://owner_login:${FACTORY_OWNER_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_RUNNER_URL: postgresql://runner_login:${FACTORY_RUNNER_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_AGENT_URL: postgresql://agent_login:${FACTORY_AGENT_PASSWORD:?use ./factory}@ledger:5432/factory
+    volumes: ["page:/page"]
+    depends_on:
+      ledger: { condition: service_healthy }
+
+  # Shows the status page at http://127.0.0.1:8300, to this computer only.
+  page:
+    <<: *factory
+    entrypoint: [python3, -m, http.server, "8300", --directory, /page]
+    user: agent
+    read_only: true
+    restart: unless-stopped
+    ports: ["127.0.0.1:8300:8300"]
+    volumes: ["page:/page:ro"]
+
   ledger:
     image: postgres:16
     environment:
       POSTGRES_DB: factory
-      POSTGRES_PASSWORD: ${FACTORY_ADMIN_PASSWORD:?use --env-file, see README.md}
+      POSTGRES_PASSWORD: ${FACTORY_ADMIN_PASSWORD:?use ./factory}
+    restart: unless-stopped
     ports: ["127.0.0.1:5433:5432"]
     volumes: ["ledger:/var/lib/postgresql/data"]
+    healthcheck: &healthcheck
+      test: [CMD, pg_isready, --username, postgres, --host, 127.0.0.1]
+      interval: 2s
+      retries: 30
+
+  # Separate, so that a test run can never touch the real ledger.
   test-ledger:
     image: postgres:16
     environment:
       POSTGRES_PASSWORD: test
     ports: ["127.0.0.1:5434:5432"]
     tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck: *healthcheck
+
 volumes:
   ledger:
+  work:
+  page:
+  cache:

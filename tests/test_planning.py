@@ -42,6 +42,7 @@ def plan(tmp_path, runner, agent, owner):
         tool="stand-in",
         model="none",
         billing="subscription",
+        sign_in="CLAUDE_CODE_OAUTH_TOKEN",
         command=[sys.executable, str(stand_in), str(tmp_path)],
         time_limit_seconds=30,
         cost_cap_usd=Decimal(1),
@@ -50,6 +51,7 @@ def plan(tmp_path, runner, agent, owner):
     )
     config = SimpleNamespace(
         agents={"planner": settings},
+        agent_user="",
         repository=tmp_path,
         worktrees=tmp_path / "worktrees",
     )

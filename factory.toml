@@ -2,11 +2,14 @@
 # src/factory/config.py.
 
 runner_name = "local"
-repository = "."
-worktrees = "../software-factory-worktrees"
+# These folders are in the factory's container. See container/Dockerfile.
+repository = "/work/repository"
+worktrees = "/work/worktrees"
 base_ref = "origin/main"
+agent_user = "agent"
 # Outside the repository, because it shows your own data.
-status_page = "../software-factory-status.html"
+status_page = "/page/index.html"
+status_address = "http://127.0.0.1:8300"
 max_changed_lines = 300
 uncounted_files = ["uv.lock"]
 
@@ -26,6 +29,7 @@ time_limit_seconds = 1800
 tool = "claude"
 model = "claude-opus-5-6"
 billing = "subscription"
+sign_in = "CLAUDE_CODE_OAUTH_TOKEN"
 command = [
     "factory-claude", "--plan", "--restricted",
     "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
@@ -41,6 +45,7 @@ cannot_change = []
 tool = "claude"
 model = "claude-opus-5-6"
 billing = "subscription"
+sign_in = "CLAUDE_CODE_OAUTH_TOKEN"
 command = [
     "factory-claude", "--restricted",
     "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
@@ -56,6 +61,7 @@ cannot_change = []
 tool = "claude"
 model = "claude-opus-5-6"
 billing = "subscription"
+sign_in = "CLAUDE_CODE_OAUTH_TOKEN"
 command = [
     "factory-claude",
     "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
@@ -73,6 +79,7 @@ cannot_change = ["*conftest.py"]
 tool = "claude"
 model = "claude-opus-5-6"
 billing = "subscription"
+sign_in = "CLAUDE_CODE_OAUTH_TOKEN"
 command = [
     "factory-claude",
     "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
@@ -92,6 +99,7 @@ tool = "opencode"
 # Copilot retires models often. `opencode models github-copilot` lists yours.
 model = "github-copilot/gemini-4-argon"
 billing = "token_billed"
+sign_in = "OPENCODE_AUTH_CONTENT"
 command = [
     "factory-opencode",
     "--model", "{model}",
@@ -106,6 +114,7 @@ cannot_change = []
 tool = "claude"
 model = "claude-opus-5-6"
 billing = "subscription"
+sign_in = "CLAUDE_CODE_OAUTH_TOKEN"
 command = [
     "factory-claude", "--restricted",
     "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",

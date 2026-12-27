@@ -46,7 +46,9 @@ def hold_conversation(
     )
     process_file = config.worktrees / f"planning-{run_id}.json"
     process_file.parent.mkdir(parents=True, exist_ok=True)
-    command = describe_command(settings, run_id, config.repository, process_file)
+    command = describe_command(
+        config, "planner", run_id, config.repository, process_file
+    )
     task: dict[str, Any] = {
         "session": None,
         "workstream": workstream,

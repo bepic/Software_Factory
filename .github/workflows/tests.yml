@@ -27,3 +27,18 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run factory-sizes src | sed 's/^/::warning::/'
       - run: uv run pytest -n auto
+      # Only root can start agents as another user.
+      - run: sudo "$(which uv)" run --no-sync pytest tests/test_separation.py
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sed 's/^GH_TOKEN=.*/GH_TOKEN=${{ github.token }}/' .env.example > ../software-factory.env
+      - run: ./factory start
+      - run: ./factory migrate
+      - run: ./factory register person CI
+      - run: ./factory status
+      - run: curl --fail --silent http://127.0.0.1:8300 | grep "Factory status"
+      - run: ./factory run

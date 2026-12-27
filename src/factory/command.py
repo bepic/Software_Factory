@@ -12,8 +12,7 @@ import psycopg
 
 from factory import ledger
 from factory.checks import fetch_base
-from factory.config import Config, InvalidConfig, load_config, refuse_exposed_passwords
-from factory.drift import compare_with_git
+from factory.config import InvalidConfig, load_config
 from factory.examples import check_examples
 from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
@@ -94,14 +93,14 @@ def register_name(arguments: argparse.Namespace) -> None:
 
 
 def run_jobs(arguments: argparse.Namespace) -> None:
-    config = load_config_for_agents(arguments.config)
+    config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as connection:
         done = run_until_idle(connection, config)
     print(f"Jobs done: {done}")
 
 
 def plan_work(arguments: argparse.Namespace) -> None:
-    config = load_config_for_agents(arguments.config)
+    config = load_config(arguments.config)
     print("Tell the planner what you want. Press Ctrl-D to finish.")
     with (
         ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner,
@@ -114,23 +113,11 @@ def plan_work(arguments: argparse.Namespace) -> None:
 def show_status(arguments: argparse.Namespace) -> None:
     config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
-        try:
-            take_runner_name(runner, config)
-            fetch_base(config)
-            compare_with_git(runner, config)
-        except RunnerNameTaken:
-            # The runner compared when it started, and is changing git now.
-            pass
-        except CannotContinue as problem:
-            # Being offline shouldn't hide everything else.
-            print(f"Not compared with git. {problem}", file=sys.stderr)
-    # A new connection, because the page shows who holds the runner's name.
-    with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
         write_status_page(runner, config.status_page)
     with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
         ledger.mark_viewed(owner, ledger.find_only_person(owner))
-    print(config.status_page)
-    webbrowser.open(config.status_page.as_uri())
+    print(config.status_address)
+    webbrowser.open(config.status_address)
 
 
 def decide(arguments: argparse.Namespace) -> None:
@@ -168,18 +155,12 @@ def show_example(arguments: argparse.Namespace) -> None:
 
 
 def check_epic(arguments: argparse.Namespace) -> None:
-    config = load_config_for_agents(arguments.config)
+    config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
         take_runner_name(runner, config)
         fetch_base(config)
         check_examples(runner, config, arguments.epic, print)
         write_status_page(runner, config.status_page)
-
-
-def load_config_for_agents(path: Path) -> Config:
-    config = load_config(path)
-    refuse_exposed_passwords(config.repository)
-    return config
 
 
 def ask_owner() -> str | None:
