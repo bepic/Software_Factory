@@ -1,7 +1,7 @@
 """Writes the status page. It is made from the ledger, so nobody edits it."""
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -31,9 +31,19 @@ th, td { text-align: right; padding: .3rem .6rem; border-bottom: 1px solid var(-
   white-space: nowrap; font-variant-numeric: tabular-nums; }
 th:first-child, td:first-child { text-align: left; white-space: normal; }
 ul { padding-left: 1.2rem; margin: .5rem 0; }
-.path { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; list-style: none;
-  padding: 0; margin: .35rem 0; font-size: .9rem; }
+.path { list-style: none; padding: 0; margin: .35rem 0; font-size: .9rem; }
+.path > li { padding: .2rem 0 .2rem 1.2rem; }
 .path [aria-current] { font-weight: 600; }
+summary { cursor: pointer; list-style-position: outside; }
+.attempt { font-weight: 400; margin: .5rem 0; padding-left: .75rem;
+  border-left: 2px solid var(--line); white-space: pre-wrap; }
+"""
+
+# A reload would close the step someone is reading.
+SCRIPT = """
+setInterval(() => {
+  if (!document.querySelector("details[open]")) location.reload();
+}, 30000);
 """
 
 # The stages of a story in order, in the owner's words.
@@ -54,9 +64,21 @@ CURRENT_STATES = {
     "blocked": "blocked",
 }
 
-COST_COLUMNS = {
+ENDINGS = {
+    "passed": "Passed",
+    "failed": "Sent back",
+    "waiting_on_owner": "Asked you",
+    "blocked": "Could not continue",
+}
+
+ANSWERS = {"passed": "You approved", "failed": "You declined"}
+
+KINDS_OF_COST = {
     "subscription_usd": "Claude plan (est.)",
     "charged_usd": "Copilot (charged)",
+}
+
+COST_COLUMNS = KINDS_OF_COST | {
     "merged": "Merged",
     "in_progress": "In progress",
     "planning": "Planning",
@@ -105,8 +127,8 @@ def render(status: Status, now: datetime) -> str:
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<meta http-equiv="refresh" content="30">'
-        f"<title>({waiting_count}) Factory status</title><style>{STYLE}</style></head>"
+        f"<title>({waiting_count}) Factory status</title><style>{STYLE}</style>"
+        f"<script>{SCRIPT}</script></head>"
         f"<body><h1>Factory status</h1>"
         f'<div class="soft">Written {_show_time(now)}</div>'
         f"{''.join(sections)}</body></html>\n"
@@ -134,9 +156,7 @@ def _section(title: str, items: list[str]) -> str:
 
 def _show_job(job: dict[str, Any]) -> str:
     evidence = job["evidence"]
-    problems = "".join(
-        f"<li>{escape(problem[:600])}</li>" for problem in evidence.get("problems", [])
-    )
+    problems = [problem[:600] for problem in evidence.get("problems", [])]
     details = {name: evidence[name] for name in ("before", "after") if name in evidence}
     declined = (
         "sends it back to the lead" if job["stage_if_declined"] else "ends the story"
@@ -146,11 +166,16 @@ def _show_job(job: dict[str, Any]) -> str:
         f"since {_show_time(job['recorded_at'])}",
         _show_path(job)
         + f"<p>{escape(job['reason'][:1500])}</p>"
-        + (f"<ul>{problems}</ul>" if problems else "")
+        + _show_problems(problems)
         + _show_fields(details)
         + _show_link(evidence.get("pull_request"))
         + _show_commands(f"j{job['job_id']}", f"Declining {declined}."),
     )
+
+
+def _show_problems(problems: list[str]) -> str:
+    rows = "".join(f"<li>{escape(problem)}</li>" for problem in problems)
+    return f"<ul>{rows}</ul>" if rows else ""
 
 
 def _show_proposal(proposal: dict[str, Any]) -> str:
@@ -184,15 +209,54 @@ def _show_drift(flag: dict[str, Any]) -> str:
 
 
 def _show_path(story: dict[str, Any]) -> str:
-    """Show the steps of a story, given its stage, state and fix round."""
+    """Show the steps of a story, given its stage, state, fix round and attempts."""
     steps = "".join(
         f"<li{' aria-current="step"' if state.startswith('current') else ''}>"
-        f'{name}: <span class="soft">{state}</span></li>'
-        for name, state in zip(
-            STEP_NAMES.values(), _list_step_states(story), strict=True
+        + _show_step(
+            f'{STEP_NAMES[stage]}: <span class="soft">{state}</span>',
+            [attempt for attempt in story["attempts"] if attempt["stage"] == stage],
         )
+        + "</li>"
+        for stage, state in zip(STEP_NAMES, _list_step_states(story), strict=True)
     )
     return f'<ol class="path">{steps}</ol>'
+
+
+def _show_step(title: str, attempts: Rows) -> str:
+    """Show a step, which can be opened if it has attempts. The title is markup."""
+    if not attempts:
+        return title
+    shown = "".join(
+        _show_attempt(number, attempt) for number, attempt in enumerate(attempts, 1)
+    )
+    return f"<details><summary>{title}</summary>{shown}</details>"
+
+
+def _show_attempt(number: int, attempt: dict[str, Any]) -> str:
+    facts = [f"fix round {attempt['fix_round']}"] if attempt["fix_round"] else []
+    facts += [_show_duration(attempt["duration"]), *_list_costs(attempt)]
+    return (
+        f'<div class="attempt"><b>Attempt {number}: {ENDINGS[attempt["result"]]}</b> '
+        f'<span class="soft">· {" · ".join(facts)}</span>'
+        f"<p>{escape(attempt['reason'])}</p>"
+        f"{_show_problems(attempt['problems'])}{_show_answer(attempt)}</div>"
+    )
+
+
+def _list_costs(attempt: dict[str, Any]) -> list[str]:
+    costs = [
+        f"{label} {_show_dollars(attempt[name])}"
+        for name, label in KINDS_OF_COST.items()
+        if attempt[name] is not None
+    ]
+    return costs or ["No cost recorded"]
+
+
+def _show_answer(attempt: dict[str, Any]) -> str:
+    if not attempt["answer"]:
+        return ""
+    answer = ANSWERS[attempt["answer"]]
+    return f"<p><b>{answer}:</b> {escape(attempt['answer_reason'])}</p>"
 
 
 def _list_step_states(story: dict[str, Any]) -> list[str]:
@@ -328,8 +392,20 @@ def _show_time(moment: datetime) -> str:
     return moment.astimezone().strftime("%a %b %-d, %H:%M")
 
 
+def _show_duration(duration: timedelta) -> str:
+    minutes, seconds = divmod(round(duration.total_seconds()), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours} h {minutes} min"
+    return f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
+
+
 def _show_money(amount: Any) -> str:
-    return f"${amount:,.2f}" if amount else "–"
+    return _show_dollars(amount) if amount else "–"
+
+
+def _show_dollars(amount: Any) -> str:
+    return f"${amount:,.2f}"
 
 
 def _tidy(name: str) -> str:
