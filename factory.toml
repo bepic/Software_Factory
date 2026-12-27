@@ -4,7 +4,9 @@
 runner_name = "local"
 repository = "."
 worktrees = "../software-factory-worktrees"
-base_ref = "main"
+base_ref = "origin/main"
+# Outside the repository, because it shows your own data.
+status_page = "../software-factory-status.html"
 max_changed_lines = 300
 uncounted_files = ["uv.lock"]
 
@@ -12,11 +14,13 @@ uncounted_files = ["uv.lock"]
 install = ["uv", "sync", "--quiet"]
 test = ["uv", "run", "pytest", "-n", "auto", "-c", "pytest.ini", "--junitxml={report}"]
 lint = ["uv", "run", "ruff", "check", "--config", "ruff.toml"]
-# The next slice adds this command. Until then a story stops here as blocked.
-open_pull_request = ["factory-github", "open", "{branch}"]
+warn_about_sizes = ["uv", "run", "factory-sizes", "src"]
+fetch = ["git", "fetch", "origin", "main"]
+open_pull_request = ["factory-github", "open", "{branch}", "--title", "{story_name}"]
 check_pull_request = ["factory-github", "check", "{branch}"]
 merge = ["factory-github", "merge", "{branch}"]
-time_limit_seconds = 600
+# Includes the wait for the pull request's checks.
+time_limit_seconds = 1800
 
 [agents.planner]
 tool = "claude"
@@ -96,4 +100,20 @@ command = [
 time_limit_seconds = 900
 cost_cap_usd = 2
 can_change = []
+cannot_change = []
+
+[agents.examiner]
+tool = "claude"
+model = "claude-opus-5-6"
+billing = "subscription"
+command = [
+    "factory-claude", "--restricted",
+    "--model", "{model}", "--cost-cap-usd", "{cost_cap_usd}",
+    "--instructions", "{settings_folder}/agents/examiner.md",
+    "--tools", "Read,Glob,Grep,Write",
+    "--allow", "Write",
+]
+time_limit_seconds = 600
+cost_cap_usd = 2
+can_change = ["tests/examples/*"]
 cannot_change = []

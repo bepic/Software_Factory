@@ -1,0 +1,297 @@
+"""Writes the status page. It is made from the ledger, so nobody edits it."""
+
+import os
+from datetime import datetime
+from html import escape
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+from factory.status import CHANGES_SHOWN, Rows, Status, read_status
+
+STYLE = """
+:root { color-scheme: light dark; --line: light-dark(#d9d9d4, #3b3b38);
+  --soft: light-dark(#66665f, #a3a39b); --mark: light-dark(#a34700, #ffab66);
+  --box: light-dark(#f6f6f3, #242422); }
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto;
+  padding: 0 1rem; }
+h1 { font-size: 1.5rem; margin: 0; } h2 { font-size: 1.15rem; margin: 2.25rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 0; }
+.summary { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: .75rem 0; }
+.summary b { font-size: 1.25rem; } .urgent b { color: var(--mark); }
+.soft { color: var(--soft); } .item { background: var(--box); border-radius: 6px;
+  padding: .75rem 1rem; margin: .5rem 0; overflow-wrap: anywhere; }
+.item p { margin: .35rem 0; } dl { margin: .35rem 0; }
+dt { color: var(--soft); font-size: .9rem; } dd { margin: 0 0 .35rem; }
+code { background: light-dark(#e9e9e4, #333330); padding: .15rem .4rem;
+  border-radius: 4px; user-select: all; }
+.scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; }
+th, td { text-align: right; padding: .3rem .6rem; border-bottom: 1px solid var(--line);
+  white-space: nowrap; font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { text-align: left; white-space: normal; }
+ul { padding-left: 1.2rem; margin: .5rem 0; }
+"""
+
+COST_COLUMNS = {
+    "subscription_usd": "Claude plan (est.)",
+    "charged_usd": "Copilot (charged)",
+    "merged": "Merged",
+    "in_progress": "In progress",
+    "planning": "Planning",
+    "fix_rounds": "Fix rounds",
+    "lost": "Failed or killed",
+    "abandoned": "Abandoned",
+}
+
+
+def write_status_page(connection: psycopg.Connection, path: Path) -> None:
+    page = render(read_status(connection), datetime.now().astimezone())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Swapped in whole, so a browser never loads half a page.
+    unfinished = path.with_suffix(f".{os.getpid()}.tmp")
+    unfinished.write_text(page, encoding="utf-8")
+    unfinished.replace(path)
+
+
+def render(status: Status, now: datetime) -> str:
+    waiting = [job for job in status.stopped_jobs if job["state"] != "blocked"]
+    blocked = [job for job in status.stopped_jobs if job["state"] == "blocked"]
+    waiting_count = (
+        len(waiting) + len(status.proposals) + len(status.examples_to_confirm)
+    )
+    sections = [
+        _summarize(status, waiting_count, len(blocked) + len(status.drift)),
+        _section(
+            "Waiting on you",
+            [_show_job(job) for job in waiting]
+            + [_show_proposal(proposal) for proposal in status.proposals]
+            + [_show_example(example) for example in status.examples_to_confirm],
+        ),
+        _section(
+            "Blocked",
+            [_show_job(job) for job in blocked]
+            + [_show_drift(flag) for flag in status.drift],
+        ),
+        _section("Running", _show_running(status)),
+        _show_changes(status),
+        _section("Done", [_show_done(story) for story in status.done]),
+        _show_examples(status.examples),
+        _show_costs("Cost by workstream", status.workstream_costs),
+        _show_costs("Cost by story", status.story_costs),
+        _show_costs("Cost by stage", status.stage_costs),
+    ]
+    return (
+        '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="refresh" content="30">'
+        f"<title>({waiting_count}) Factory status</title><style>{STYLE}</style></head>"
+        f"<body><h1>Factory status</h1>"
+        f'<div class="soft">Written {_show_time(now)}</div>'
+        f"{''.join(sections)}</body></html>\n"
+    )
+
+
+def _summarize(status: Status, waiting: int, blocked: int) -> str:
+    counts = [
+        ("waiting on you", waiting, waiting > 0),
+        ("blocked", blocked, blocked > 0),
+        ("running", len(status.running), False),
+        ("queued", len(status.queued), False),
+    ]
+    shown = "".join(
+        f'<span class="{"urgent" if urgent else ""}"><b>{count}</b> {name}</span>'
+        for name, count, urgent in counts
+    )
+    return f'<div class="summary">{shown}</div>'
+
+
+def _section(title: str, items: list[str]) -> str:
+    content = "".join(items) or '<p class="soft">Nothing.</p>'
+    return f"<h2>{title}</h2>{content}"
+
+
+def _show_job(job: dict[str, Any]) -> str:
+    evidence = job["evidence"]
+    problems = "".join(
+        f"<li>{escape(problem[:600])}</li>" for problem in evidence.get("problems", [])
+    )
+    details = {name: evidence[name] for name in ("before", "after") if name in evidence}
+    declined = (
+        "sends it back to the lead" if job["stage_if_declined"] else "ends the story"
+    )
+    return _item(
+        job["name"],
+        f"{_tidy(job['stage'])}, since {_show_time(job['recorded_at'])}",
+        f"<p>{escape(job['reason'][:1500])}</p>"
+        + (f"<ul>{problems}</ul>" if problems else "")
+        + _show_fields(details)
+        + _show_link(evidence.get("pull_request"))
+        + _show_commands(f"j{job['job_id']}", f"Declining {declined}."),
+    )
+
+
+def _show_proposal(proposal: dict[str, Any]) -> str:
+    replaced = proposal["replaced_body"]
+    return _item(
+        f"{'Change' if replaced else 'New'} {proposal['kind']}: {proposal['name']}",
+        f"from {proposal['author']}, {_show_time(proposal['proposed_at'])}",
+        f"<p>{escape(proposal['reason'])}</p>"
+        + _show_fields(proposal["body"])
+        + (f"<p>It replaces:</p>{_show_fields(replaced)}" if replaced else "")
+        + _show_commands(f"p{proposal['id']}"),
+    )
+
+
+def _show_example(example: dict[str, Any]) -> str:
+    item = f"e{example['id']}"
+    return _item(
+        "Confirm a hidden test",
+        f"for {example['epic']}",
+        f"<p>Read it with <code>factory show {item}</code></p>" + _show_commands(item),
+    )
+
+
+def _show_drift(flag: dict[str, Any]) -> str:
+    return _item(
+        flag["name"] or "Git",
+        f"doesn't match git, found {_show_time(flag['found_at'])}",
+        f"<p>{escape(flag['detail'])}</p>",
+    )
+
+
+def _show_running(status: Status) -> list[str]:
+    items = []
+    for job in status.running:
+        details = [_tidy(job["stage"])]
+        if job["fix_round"]:
+            details.append(f"fix round {job['fix_round']}")
+        if job["agent"]:
+            details.append(f"by the {_tidy(job['agent']).lower()}")
+        details.append(f"since {_show_time(job['claimed_at'])}")
+        items.append(_item(job["name"], ", ".join(details), ""))
+    items += [
+        _item(job["name"], f"next: {_tidy(job['stage']).lower()}", "")
+        for job in status.queued
+    ]
+    if items and not status.runner_is_on:
+        reminder = "<p>The runner is off. Start it with <code>factory run</code></p>"
+        items.insert(0, reminder)
+    return items
+
+
+def _show_changes(status: Status) -> str:
+    since = f"since {_show_time(status.viewed_at)}" if status.viewed_at else "so far"
+    rows = "".join(
+        f"<li><span class='soft'>{_show_time(change['at'])}</span> "
+        f"{escape(change['subject'])}: {escape(change['what'][:300])}</li>"
+        for change in status.changes
+    )
+    more = (
+        f'<p class="soft">Only the newest {CHANGES_SHOWN} are shown.</p>'
+        if len(status.changes) == CHANGES_SHOWN
+        else ""
+    )
+    return _section(f"Changed {since}", [f"<ul>{rows}</ul>{more}"] if rows else [])
+
+
+def _show_done(story: dict[str, Any]) -> str:
+    ending = "merged" if story["merged"] else "ended without merging"
+    return _item(
+        story["name"],
+        f"{ending} {_show_time(story['happened_at'])}",
+        _show_fields({"before": story["before"], "after": story["after"]})
+        + _show_link(story["pull_request"]),
+    )
+
+
+def _show_examples(examples: Rows) -> str:
+    if not examples:
+        return ""
+    rows = "".join(
+        f"<li>{escape(row['epic'])}: {row['passed']} passed, {row['failed']} failed, "
+        f"{row['total'] - row['passed'] - row['failed']} not checked</li>"
+        for row in examples
+    )
+    return _section("Hidden examples", [f"<ul>{rows}</ul>"])
+
+
+def _show_costs(title: str, rows: Rows) -> str:
+    if not rows:
+        return ""
+    # A column nobody has spent on only makes the table harder to read.
+    columns = [name for name in COST_COLUMNS if any(row[name] for row in rows)]
+    head = "".join(f"<th>{COST_COLUMNS[name]}</th>" for name in columns)
+    body = "".join(
+        f"<tr><td>{escape(_capitalize(row['name']))}</td><td>{row['tokens']:,}</td>"
+        + "".join(f"<td>{_show_money(row[name])}</td>" for name in columns)
+        + "</tr>"
+        for row in rows
+    )
+    return _section(
+        title,
+        [
+            f'<div class="scroll"><table><tr><th></th><th>Tokens</th>{head}</tr>'
+            f"{body}</table></div>"
+        ],
+    )
+
+
+def _item(name: str, note: str, content: str) -> str:
+    """Show one entry. The content is markup, the name and note are not."""
+    return (
+        f'<div class="item"><h3>{escape(name)} '
+        f'<span class="soft">· {escape(note)}</span></h3>{content}</div>'
+    )
+
+
+def _show_fields(fields: dict[str, Any]) -> str:
+    return (
+        "<dl>"
+        + "".join(
+            f"<dt>{escape(_tidy(name))}</dt><dd>{_show_value(value)}</dd>"
+            for name, value in fields.items()
+        )
+        + "</dl>"
+    )
+
+
+def _show_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, list):
+        return "<ul>" + "".join(f"<li>{_show_value(v)}</li>" for v in value) + "</ul>"
+    if isinstance(value, dict):
+        return _show_fields(value)
+    return escape(str(value))
+
+
+def _show_commands(item: str, note: str = "") -> str:
+    return (
+        f"<p><code>factory approve {item}</code> "
+        f'<code>factory decline {item} "reason"</code> '
+        f'<span class="soft">{note}</span></p>'
+    )
+
+
+def _show_link(address: str | None) -> str:
+    if not address or not address.startswith("https://"):
+        return ""
+    return f'<p><a href="{escape(address)}">Pull request</a></p>'
+
+
+def _show_time(moment: datetime) -> str:
+    return moment.astimezone().strftime("%a %b %-d, %H:%M")
+
+
+def _show_money(amount: Any) -> str:
+    return f"${amount:,.2f}" if amount else "–"
+
+
+def _tidy(name: str) -> str:
+    return _capitalize(name.replace("_", " "))
+
+
+def _capitalize(text: str) -> str:
+    # str.capitalize would also lower the rest, which spoils names.
+    return text[:1].upper() + text[1:]

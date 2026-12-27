@@ -113,6 +113,24 @@ def reject_proposal(
     )
 
 
+def decide(
+    connection: psycopg.Connection,
+    item: str,
+    person_id: int,
+    approved: bool,
+    reason: str | None = None,
+) -> None:
+    """Approve or decline anything that waits: p12, j7 or e3 on the status page."""
+    _call(
+        connection,
+        "decide",
+        item=item,
+        person_id=person_id,
+        approved=approved,
+        reason=reason,
+    )
+
+
 def add_example_outcome(
     connection: psycopg.Connection, epic_id: int, person_id: int, outcome: str
 ) -> int:
@@ -270,13 +288,13 @@ def find_current_version(connection: psycopg.Connection, entity_id: int) -> int:
 
 def list_approved(connection: psycopg.Connection) -> list[dict[str, Any]]:
     """List what is approved now, oldest first, without earlier versions."""
-    with connection.cursor(row_factory=dict_row) as cursor:
-        return cursor.execute(
-            "select distinct on (entity.id) entity.kind, entity.name, version.body "
-            "from factory.entity "
-            "join factory.entity_version version on version.entity_id = entity.id "
-            "order by entity.id, version.number desc"
-        ).fetchall()
+    return read_rows(
+        connection,
+        "select distinct on (entity.id) entity.kind, entity.name, version.body "
+        "from factory.entity "
+        "join factory.entity_version version on version.entity_id = entity.id "
+        "order by entity.id, version.number desc",
+    )
 
 
 def list_unfinished_stories(connection: psycopg.Connection) -> list[str]:
@@ -286,6 +304,94 @@ def list_unfinished_stories(connection: psycopg.Connection) -> list[str]:
         "where job.state not in ('passed', 'failed') order by story.name"
     ).fetchall()
     return [name for (name,) in rows]
+
+
+def find_only_person(connection: psycopg.Connection) -> int:
+    rows = connection.execute(
+        "select id from factory.entity where kind = 'person'"
+    ).fetchall()
+    if len(rows) != 1:
+        raise NotInLedger(
+            f"The ledger has {len(rows)} people, and needs exactly one to approve. "
+            "Add yourself with factory register person."
+        )
+    return rows[0][0]
+
+
+def mark_viewed(connection: psycopg.Connection, person_id: int) -> None:
+    _call(connection, "mark_viewed", person_id=person_id)
+
+
+def list_story_states(connection: psycopg.Connection) -> list[dict[str, Any]]:
+    """List where each story is, with the newest commit recorded for it."""
+    return read_rows(
+        connection,
+        "select state.*, "
+        "(select commit_sha from factory.job where job.story_id = state.story_id "
+        " and commit_sha is not null order by id desc limit 1) as commit_sha, "
+        "state.stage in ('merging', 'architecture_record') as merging "
+        "from factory.story_state state order by state.story_id",
+    )
+
+
+def record_drift(connection: psycopg.Connection, found: list[dict[str, Any]]) -> None:
+    """Replace the open flags with what was found now."""
+    _call(connection, "record_drift", found=Jsonb(found))
+
+
+def list_examples(connection: psycopg.Connection, epic_id: int) -> list[dict[str, Any]]:
+    return read_rows(
+        connection,
+        "select * from factory.example_outcome where epic_id = %s order by id",
+        [epic_id],
+    )
+
+
+def find_example(connection: psycopg.Connection, item: str) -> dict[str, Any]:
+    rows = read_rows(
+        connection,
+        "select * from factory.example_outcome where 'e' || id = %s",
+        [item],
+    )
+    if not rows:
+        raise NotInLedger(f"The ledger has no example {item}.")
+    return rows[0]
+
+
+def store_example_test(
+    connection: psycopg.Connection, outcome_id: int, run_id: int, test: str
+) -> None:
+    _call(
+        connection,
+        "store_example_test",
+        outcome_id=outcome_id,
+        run_id=run_id,
+        test=test,
+    )
+
+
+def record_example_result(
+    connection: psycopg.Connection,
+    outcome_id: int,
+    commit: str,
+    passed: bool,
+    result: str,
+) -> None:
+    _call(
+        connection,
+        "record_example_result",
+        outcome_id=outcome_id,
+        commit=commit,
+        passed=passed,
+        result=result,
+    )
+
+
+def read_rows(
+    connection: psycopg.Connection, query: str, arguments: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(query, arguments).fetchall()
 
 
 def _draft_arguments(draft: Draft) -> dict[str, Any]:

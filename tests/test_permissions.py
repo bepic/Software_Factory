@@ -14,7 +14,9 @@ ALLOWED = {
         "add_example_outcome",
         "answer_job",
         "approve_proposal",
+        "decide",
         "job_context",
+        "mark_viewed",
         "propose_as_person",
         "register_entity",
         "reject_proposal",
@@ -23,11 +25,14 @@ ALLOWED = {
         "claim_job",
         "finish_run",
         "job_context",
+        "record_drift",
+        "record_example_result",
         "record_result",
         "record_tool_call",
         "record_usage",
         "requeue_interrupted_jobs",
         "start_run",
+        "store_example_test",
     },
     "factory_agent": {"job_context", "propose", "write_note"},
 }
@@ -62,7 +67,9 @@ def test_an_agent_cannot_approve_its_own_proposal(agent, planning_run_id, person
         ledger.approve_proposal(agent, proposal_id, person_id)
 
 
-@pytest.mark.parametrize("table", ["example_outcome", "proposal", "proposal_source"])
+@pytest.mark.parametrize(
+    "table", ["example_outcome", "proposal", "proposal_source", "drift_flag"]
+)
 def test_an_agent_cannot_read_hidden_tables(agent, table):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         agent.execute(f"select * from factory.{table}")
@@ -86,7 +93,12 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
     first = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
     second = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
 
-    assert first == ["0001_ledger.sql", "0002_runner.sql", "0003_agents.sql"]
+    assert first == [
+        "0001_ledger.sql",
+        "0002_runner.sql",
+        "0003_agents.sql",
+        "0004_status.sql",
+    ]
     assert second == []
 
 

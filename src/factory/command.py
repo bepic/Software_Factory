@@ -4,44 +4,78 @@ import argparse
 import os
 import signal
 import sys
+import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 
+import psycopg
+
 from factory import ledger
+from factory.checks import fetch_base
 from factory.config import InvalidConfig, load_config
+from factory.drift import compare_with_git
+from factory.examples import check_examples
 from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
 from factory.planning import hold_conversation
-from factory.runner import RunnerNameTaken, run_until_idle
+from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
+from factory.status_page import write_status_page
+from factory.step import CannotContinue
 
 
 def main() -> None:
+    arguments = read_arguments()
+    # Leaving through an exception stops the agent that is running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped"))
+    try:
+        arguments.act(arguments)
+    except (
+        UnsafeServer,
+        InvalidConfig,
+        RunnerNameTaken,
+        NotInLedger,
+        CannotContinue,
+    ) as problem:
+        sys.exit(str(problem))
+    except psycopg.errors.RaiseException as problem:
+        # The ledger's own refusals are written to be read.
+        sys.exit(problem.diag.message_primary)
+
+
+def read_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="factory")
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("migrate", help="create or update the ledger database")
-    run = commands.add_parser("run", help="do every queued job, then stop")
-    plan = commands.add_parser("plan", help="shape the next piece of work")
-    plan.add_argument("workstream", help="what its cost counts towards")
-    register = commands.add_parser("register", help="add a person or a workstream")
+    parser.add_argument("--config", type=Path, default=Path("factory.toml"))
+    commands = parser.add_subparsers(required=True)
+
+    def add(name: str, act: Callable[[argparse.Namespace], None], text: str):
+        command = commands.add_parser(name, help=text)
+        command.set_defaults(act=act)
+        return command
+
+    add("migrate", migrate, "create or update the ledger database")
+    register = add("register", register_name, "add a person, workstream or project")
     register.add_argument("kind", choices=["person", "workstream", "project"])
     register.add_argument("name")
-    for command in (run, plan):
-        command.add_argument("--config", type=Path, default=Path("factory.toml"))
-    arguments = parser.parse_args()
-    try:
-        match arguments.command:
-            case "migrate":
-                migrate()
-            case "run":
-                run_jobs(arguments.config)
-            case "plan":
-                plan_work(arguments.config, arguments.workstream)
-            case "register":
-                register_name(arguments.kind, arguments.name)
-    except (UnsafeServer, InvalidConfig, RunnerNameTaken, NotInLedger) as problem:
-        sys.exit(str(problem))
+    plan = add("plan", plan_work, "shape the next piece of work with the planner")
+    plan.add_argument("workstream", help="what its cost counts towards")
+    add("run", run_jobs, "do every queued job, then stop")
+    add("status", show_status, "open the status page and mark it as seen")
+    for name, text in (("approve", "approve"), ("decline", "decline")):
+        command = add(name, decide, f"{text} an item on the status page")
+        command.add_argument("item", help="such as p12, j7 or e3")
+        command.add_argument("reason", nargs="?" if name == "approve" else None)
+        command.set_defaults(approved=name == "approve")
+    show = add("show", show_example, "read a hidden example and its test")
+    show.add_argument("item", help="such as e3")
+    example = add("add-example", add_example, "add a hidden example to an epic")
+    example.add_argument("epic")
+    example.add_argument("outcome")
+    check = add("check-examples", check_epic, "check an epic's hidden examples")
+    check.add_argument("epic")
+    return parser.parse_args()
 
 
-def migrate() -> None:
+def migrate(_arguments: argparse.Namespace) -> None:
     applied = set_up_ledger(
         read_address("FACTORY_ADMIN_URL"),
         LoginAddresses(
@@ -53,23 +87,93 @@ def migrate() -> None:
     print("Applied:", ", ".join(applied) if applied else "nothing, already up to date")
 
 
-def run_jobs(config_path: Path) -> None:
-    config = load_config(config_path)
-    # Leaving through an exception stops the agent that is running.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped"))
+def register_name(arguments: argparse.Namespace) -> None:
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        ledger.register_entity(owner, arguments.kind, arguments.name)
+    print(f'Added {arguments.kind} "{arguments.name}"')
+
+
+def run_jobs(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as connection:
         done = run_until_idle(connection, config)
     print(f"Jobs done: {done}")
 
 
-def plan_work(config_path: Path, workstream: str) -> None:
-    config = load_config(config_path)
+def plan_work(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
     print("Tell the planner what you want. Press Ctrl-D to finish.")
     with (
         ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner,
         ledger.connect(read_address("FACTORY_AGENT_URL")) as agent,
     ):
-        hold_conversation(runner, agent, config, workstream, ask_owner, print)
+        hold_conversation(runner, agent, config, arguments.workstream, ask_owner, print)
+        write_status_page(runner, config.status_page)
+
+
+def show_status(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
+        try:
+            take_runner_name(runner, config)
+            fetch_base(config)
+            compare_with_git(runner, config)
+        except RunnerNameTaken:
+            # The runner compared when it started, and is changing git now.
+            pass
+        except CannotContinue as problem:
+            # Being offline shouldn't hide everything else.
+            print(f"Not compared with git. {problem}", file=sys.stderr)
+    # A new connection, because the page shows who holds the runner's name.
+    with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
+        write_status_page(runner, config.status_page)
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        ledger.mark_viewed(owner, ledger.find_only_person(owner))
+    print(config.status_page)
+    webbrowser.open(config.status_page.as_uri())
+
+
+def decide(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        ledger.decide(
+            owner,
+            arguments.item,
+            ledger.find_only_person(owner),
+            arguments.approved,
+            arguments.reason,
+        )
+        write_status_page(owner, config.status_page)
+    print("Approved" if arguments.approved else "Declined", arguments.item)
+
+
+def add_example(arguments: argparse.Namespace) -> None:
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        epic_id = ledger.find_entity(owner, "epic", arguments.epic)
+        person_id = ledger.find_only_person(owner)
+        example_id = ledger.add_example_outcome(
+            owner, epic_id, person_id, arguments.outcome
+        )
+    print(f"Added e{example_id}")
+
+
+def show_example(arguments: argparse.Namespace) -> None:
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        example = ledger.find_example(owner, arguments.item)
+    print(f"Example: {example['outcome']}\n")
+    print(example["test"] or "It has no test yet.")
+    if example["result"]:
+        print(f"\nLast result on {example['checked_commit'][:10]}:")
+        print(example["result"])
+
+
+def check_epic(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
+        take_runner_name(runner, config)
+        fetch_base(config)
+        check_examples(runner, config, arguments.epic, print)
+        write_status_page(runner, config.status_page)
 
 
 def ask_owner() -> str | None:
@@ -80,12 +184,6 @@ def ask_owner() -> str | None:
     except EOFError:
         return None
     return message
-
-
-def register_name(kind: str, name: str) -> None:
-    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
-        ledger.register_entity(owner, kind, name)
-    print(f'Added {kind} "{name}"')
 
 
 def read_address(name: str) -> str:

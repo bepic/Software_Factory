@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-AGENT_NAMES = ("planner", "architect", "test_writer", "lead", "reviewer")
+AGENT_NAMES = ("planner", "architect", "test_writer", "lead", "reviewer", "examiner")
 
 
 class InvalidConfig(Exception):
@@ -35,13 +35,17 @@ class AgentSettings:
 class CommandSettings:
     """The project's own commands.
 
-    {repository}, {branch} and {base_ref} are filled in. The test command must
-    write a JUnit XML report to {report}, and accept test files as arguments.
+    The test command must write a JUnit XML report to {report}, and accept test
+    files as arguments. In the pull request commands, the arguments {repository},
+    {branch} and {story_name} are filled in. The check command exits with 1 when
+    checks fail, and with another code when it can't tell.
     """
 
+    fetch: list[str]
     install: list[str]
     test: list[str]
     lint: list[str]
+    warn_about_sizes: list[str]
     open_pull_request: list[str]
     check_pull_request: list[str]
     merge: list[str]
@@ -54,6 +58,7 @@ class Config:
     repository: Path
     worktrees: Path
     base_ref: str
+    status_page: Path
     max_changed_lines: int
     uncounted_files: list[str]
     commands: CommandSettings
@@ -73,7 +78,7 @@ def load_config(path: Path) -> Config:
         for name, settings in agents.items()
     }
     values["commands"] = _build(CommandSettings, values.get("commands"), "commands")
-    for name in ("repository", "worktrees"):
+    for name in ("repository", "worktrees", "status_page"):
         if name in values:
             values[name] = (path.parent / values[name]).resolve()
     return _build(Config, values, "the settings file")
