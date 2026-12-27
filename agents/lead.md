@@ -21,3 +21,6 @@ the tests and the linter yourself.
 Answer `passed` when all of them pass. Answer `ask_owner` if a locked test is wrong, or
 if the story can't be built without changing an approved decision. Say which one
 and why.
+
+Say in `reason`, in a few plain sentences, what you built and why you built it
+that way.

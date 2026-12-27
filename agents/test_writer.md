@@ -25,3 +25,6 @@ wastes the whole build.
 
 Answer `passed` when the tests are ready. Answer `ask_owner` if the criteria
 can't be tested or contradict each other.
+
+Say in `reason`, in a few plain sentences, what your tests check and why you
+chose them.
