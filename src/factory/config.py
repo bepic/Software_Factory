@@ -84,6 +84,17 @@ def load_config(path: Path) -> Config:
     return _build(Config, values, "the settings file")
 
 
+def refuse_exposed_passwords(repository: Path) -> None:
+    """Agents can read the project's files, and the owner's login approves work."""
+    file = repository / ".env"
+    if file.is_file() and "FACTORY_OWNER_URL" in file.read_text(errors="replace"):
+        raise InvalidConfig(
+            f"Agents could read the ledger's passwords in {file}. "
+            f"Move the file out of the project, for example: "
+            f"mv {file} {repository.parent / 'software-factory.env'}"
+        )
+
+
 def _fill_in(settings: AgentSettings, folder: Path) -> AgentSettings:
     command = [
         part.replace("{model}", settings.model)

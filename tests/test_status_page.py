@@ -178,3 +178,17 @@ def test_the_owner_can_approve_and_look_from_the_command_line(factory, logins):
     assert read_status(factory.runner).drift == []
 
     assert (factory.repository / "calculator.py").read_text() == ADD
+
+
+@pytest.mark.parametrize(
+    "command", [["run"], ["plan", "Product"], ["check-examples", "Sums"]]
+)
+def test_no_agent_starts_while_the_project_holds_the_passwords(
+    factory, logins, command
+):
+    (factory.repository / ".env").write_text("FACTORY_OWNER_URL=x\n")
+
+    result = run_command(factory, logins, *command)
+
+    assert result.returncode == 1
+    assert "Move the file out" in result.stderr

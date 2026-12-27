@@ -12,7 +12,7 @@ import psycopg
 
 from factory import ledger
 from factory.checks import fetch_base
-from factory.config import InvalidConfig, load_config
+from factory.config import Config, InvalidConfig, load_config, refuse_exposed_passwords
 from factory.drift import compare_with_git
 from factory.examples import check_examples
 from factory.ledger import NotInLedger
@@ -94,14 +94,14 @@ def register_name(arguments: argparse.Namespace) -> None:
 
 
 def run_jobs(arguments: argparse.Namespace) -> None:
-    config = load_config(arguments.config)
+    config = load_config_for_agents(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as connection:
         done = run_until_idle(connection, config)
     print(f"Jobs done: {done}")
 
 
 def plan_work(arguments: argparse.Namespace) -> None:
-    config = load_config(arguments.config)
+    config = load_config_for_agents(arguments.config)
     print("Tell the planner what you want. Press Ctrl-D to finish.")
     with (
         ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner,
@@ -168,12 +168,18 @@ def show_example(arguments: argparse.Namespace) -> None:
 
 
 def check_epic(arguments: argparse.Namespace) -> None:
-    config = load_config(arguments.config)
+    config = load_config_for_agents(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
         take_runner_name(runner, config)
         fetch_base(config)
         check_examples(runner, config, arguments.epic, print)
         write_status_page(runner, config.status_page)
+
+
+def load_config_for_agents(path: Path) -> Config:
+    config = load_config(path)
+    refuse_exposed_passwords(config.repository)
+    return config
 
 
 def ask_owner() -> str | None:
