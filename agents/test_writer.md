@@ -16,7 +16,8 @@ skipped. So:
 Also:
 - Cover every item in `criteria`, and nothing that the story does not ask for.
 - Test what a user of the code would see, not how it works inside.
-- Follow `STANDARDS.md` and pass the linter.
+- Follow `STANDARDS.md`, pass the linter, and run `uv run ruff format` on the
+  files you wrote.
 - Read `verdicts` first. If your last attempt was sent back, fix what it names.
 
 After this the tests are locked. The lead can't change them, so a wrong test

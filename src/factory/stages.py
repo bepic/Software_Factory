@@ -95,7 +95,7 @@ def build(step: Step) -> Result:
         )
     return Result(
         "passed",
-        "All tests and the linter pass",
+        "All tests, the linter and the format check pass",
         evidence=evidence,
         commit_sha=commit,
         next_job=NextJob("reviewing", step.fix_round),
@@ -250,5 +250,13 @@ def _find_build_problems(step: Step) -> list[str]:
 
 
 def _lint(step: Step) -> list[str]:
-    result = run_project_command(step.config, step.workspace, step.config.commands.lint)
-    return [] if result.exit_code == 0 else [f"The linter failed: {result.output}"]
+    commands = step.config.commands
+    problems = []
+    for name, command in (
+        ("linter", commands.lint),
+        ("format check", commands.check_format),
+    ):
+        result = run_project_command(step.config, step.workspace, command)
+        if result.exit_code != 0:
+            problems.append(f"The {name} failed: {result.output}")
+    return problems

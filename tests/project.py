@@ -71,6 +71,7 @@ class Factory:
             fetch=nothing,
             warn_about_sizes=nothing,
             lint=[*PYTHON, "ruff", "check", "--config", "ruff.toml"],
+            check_format=[*PYTHON, "ruff", "format", "--check"],
             open_pull_request=nothing,
             check_pull_request=nothing,
             merge=merge,

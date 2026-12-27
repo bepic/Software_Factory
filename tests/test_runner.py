@@ -47,7 +47,7 @@ def test_a_demoable_story_waits_until_the_owner_approves(factory):
 
 @pytest.mark.usefixtures("story_id")
 def test_a_declined_demo_goes_back_with_the_owners_reason(factory):
-    factory.run(building=[WRITE_CODE, {"write": {"calculator.py": ADD + "\n"}}])
+    factory.run(building=[WRITE_CODE, {"write": {"calculator.py": "# Sums.\n" + ADD}}])
     factory.answer(approved=False, reason="Wrong place")
     run_until_idle(factory.runner, factory.config)
 
@@ -71,6 +71,7 @@ def test_a_declined_demo_goes_back_with_the_owners_reason(factory):
             "skipped before the build",
         ),
         ("import os\n" + NEW_TEST, "linter failed"),
+        (NEW_TEST + "\n\n", "format check failed"),
         ("", "No test fails"),
     ],
 )
@@ -103,6 +104,17 @@ def test_a_failing_build_gets_two_fix_rounds_then_the_owner(story):
     story.answer(approved=True)
     run_until_idle(story.runner, story.config)
     assert run_git(story.repository, "show", "main:calculator.py") == ADD
+
+
+def test_unformatted_code_goes_back_before_the_review(story):
+    unformatted = {"write": {"calculator.py": ADD + "\n\n"}}
+    story.run(building=[unformatted, WRITE_CODE])
+
+    assert story.list_stages()[2:5] == [
+        ("building", 0, "failed"),
+        ("building", 1, "passed"),
+        ("reviewing", 1, "passed"),
+    ]
 
 
 def test_breaking_an_existing_test_fails_the_build(story):
@@ -304,7 +316,7 @@ def test_a_merge_that_did_nothing_is_not_believed(story):
 def test_failing_pull_request_checks_go_back_to_the_lead(story):
     failing = [sys.executable, "-c", "raise SystemExit(1)"]
     story.change_command("check_pull_request", failing)
-    story.run(building=[WRITE_CODE, {"write": {"calculator.py": ADD + "\n"}}])
+    story.run(building=[WRITE_CODE, {"write": {"calculator.py": "# Sums.\n" + ADD}}])
 
     assert ("demo", 0, "failed") in story.list_stages()
     assert ("building", 1, "passed") in story.list_stages()
