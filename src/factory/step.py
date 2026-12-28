@@ -7,10 +7,13 @@ import psycopg
 
 from factory.config import Config
 from factory.ledger import NextJob, Result
+from factory.processes import Answer
 from factory.workspace import Workspace
 
 # How often each stage may be sent back before the owner is asked.
 MAX_FIX_ROUNDS = {"test_writing": 1, "building": 2}
+# The status page recognizes older questions by these words, so they can't change.
+NO_FIX_ROUNDS_LEFT = "No fix rounds are left. Approve to try again."
 
 
 class CannotContinue(Exception):
@@ -44,15 +47,24 @@ class Step:
 
 
 def send_back(
-    step: Step, stage: str, reason: str, problems: list[str], commit: str
+    step: Step,
+    stage: str,
+    reason: str,
+    problems: list[str],
+    commit: str,
+    in_short: str | None = None,
 ) -> Result:
-    """Give a writing stage another round, or ask the owner once they run out."""
+    """Give a writing stage another round, or ask the owner once they run out.
+
+    Pass the agent's sentence only if the agent itself found what is wrong.
+    """
     next_round = step.fix_round + 1
     if next_round > MAX_FIX_ROUNDS[stage]:
         return Result(
             result="waiting_on_owner",
-            reason=f"{reason}. No fix rounds are left. Approve to try again.",
+            reason=f"{reason}. {NO_FIX_ROUNDS_LEFT}",
             evidence={"problems": problems},
+            in_short=in_short,
             commit_sha=commit,
             stage_if_approved=stage,
         )
@@ -60,17 +72,19 @@ def send_back(
         result="failed",
         reason=reason,
         evidence={"problems": problems},
+        in_short=in_short,
         commit_sha=commit,
         next_job=NextJob(stage, next_round),
     )
 
 
-def ask_owner(step: Step, reason: str, problems: list[str]) -> Result:
+def ask_owner(step: Step, answer: Answer) -> Result:
     """Stop for the owner. The stage runs again with their answer in its context."""
     return Result(
         result="waiting_on_owner",
-        reason=reason,
-        evidence={"problems": problems},
+        reason=answer.reason,
+        evidence={"problems": answer.problems},
+        in_short=answer.in_short,
         commit_sha=step.start_commit,
         stage_if_approved=step.stage,
     )

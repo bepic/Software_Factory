@@ -24,10 +24,11 @@ from factory.workspace import contains_commit
 def check_architecture(step: Step) -> Result:
     answer = ask_agent(step, "architect").answer
     if answer.verdict != "passed":
-        return ask_owner(step, answer.reason, answer.problems)
+        return ask_owner(step, answer)
     return Result(
         "passed",
         answer.reason,
+        in_short=answer.in_short,
         commit_sha=step.start_commit,
         next_job=NextJob("test_writing", 0),
     )
@@ -37,7 +38,7 @@ def write_tests(step: Step) -> Result:
     already_passing = _confirm_existing_tests_pass(step)
     work = ask_agent(step, "test_writer")
     if work.answer.verdict != "passed":
-        return ask_owner(step, work.answer.reason, work.answer.problems)
+        return ask_owner(step, work.answer)
     if not work.changes:
         return _reject_tests(step, ["No test was written"])
     commit = step.workspace.commit(f"Test: {step.context['story_name']}")
@@ -57,6 +58,7 @@ def write_tests(step: Step) -> Result:
             "must_pass": sorted({case.name for case in cases}),
         },
         explanation=work.answer.reason,
+        in_short=work.answer.in_short,
         commit_sha=commit,
         next_job=NextJob("building", 0),
     )
@@ -65,7 +67,7 @@ def write_tests(step: Step) -> Result:
 def build(step: Step) -> Result:
     work = ask_agent(step, "lead")
     if work.answer.verdict != "passed":
-        return ask_owner(step, work.answer.reason, work.answer.problems)
+        return ask_owner(step, work.answer)
     if not work.changes:
         return send_back(
             step, "building", "The lead changed nothing", [], step.start_commit
@@ -92,6 +94,7 @@ def build(step: Step) -> Result:
             "or decline to end the story here and split it.",
             evidence=evidence | {"asked_about_size": True},
             explanation=work.answer.reason,
+            in_short=work.answer.in_short,
             commit_sha=commit,
             stage_if_approved="reviewing",
         )
@@ -100,6 +103,7 @@ def build(step: Step) -> Result:
         "All tests, the linter and the format check pass",
         evidence=evidence,
         explanation=work.answer.reason,
+        in_short=work.answer.in_short,
         commit_sha=commit,
         next_job=NextJob("reviewing", step.fix_round),
     )
@@ -109,14 +113,20 @@ def review(step: Step) -> Result:
     diff = step.workspace.diff(step.config.base_ref)
     answer = ask_agent(step, "reviewer", diff=diff).answer
     if answer.verdict == "ask_owner":
-        return ask_owner(step, answer.reason, answer.problems)
+        return ask_owner(step, answer)
     if answer.verdict == "failed":
         return send_back(
-            step, "building", answer.reason, answer.problems, step.start_commit
+            step,
+            "building",
+            answer.reason,
+            answer.problems,
+            step.start_commit,
+            answer.in_short,
         )
     return Result(
         "passed",
         answer.reason,
+        in_short=answer.in_short,
         commit_sha=step.start_commit,
         next_job=NextJob("demo", step.fix_round),
     )
@@ -184,9 +194,14 @@ def merge(step: Step) -> Result:
 def record_architecture(step: Step) -> Result:
     answer = ask_agent(step, "architect").answer
     if answer.verdict != "passed":
-        return ask_owner(step, answer.reason, answer.problems)
+        return ask_owner(step, answer)
     step.workspace.remove()
-    return Result("passed", answer.reason, commit_sha=step.start_commit)
+    return Result(
+        "passed",
+        answer.reason,
+        in_short=answer.in_short,
+        commit_sha=step.start_commit,
+    )
 
 
 STAGES: dict[str, Callable[[Step], Result]] = {

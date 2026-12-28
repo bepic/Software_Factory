@@ -69,6 +69,8 @@ class Result:
     evidence: dict[str, Any] = field(default_factory=dict)
     # What the agent said about its work. The owner reads it, later agents don't.
     explanation: str | None = None
+    # The agent's sentence for the owner, if its own judgment decided the result.
+    in_short: str | None = None
     commit_sha: str | None = None
     next_job: NextJob | None = None
     stage_if_approved: str | None = None
@@ -165,6 +167,9 @@ def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, A
     if context is None:
         raise NotInLedger(f"Job {job_id} does not exist.")
     context["story"] = remove_owner_parts(context["story"])
+    for verdict in context["verdicts"]:
+        # An agent's kind words about its own work must not sway a later agent.
+        verdict["evidence"].pop("in_short", None)
     return context
 
 
@@ -224,6 +229,7 @@ def record_result(
 ) -> int | None:
     """Close a claimed job and return the id of the next one, if there is one."""
     next_job = result.next_job
+    sentence = {"in_short": result.in_short} if result.in_short else {}
     return _call(
         connection,
         "record_result",
@@ -231,7 +237,7 @@ def record_result(
         run_id=run_id,
         result=result.result,
         reason=result.reason,
-        evidence=Jsonb(result.evidence),
+        evidence=Jsonb(result.evidence | sentence),
         explanation=result.explanation,
         commit_sha=result.commit_sha,
         next_stage=next_job.stage if next_job else None,
