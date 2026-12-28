@@ -70,23 +70,24 @@ Stories without an effort
 Story Step 1 of 7: Check against decisions, queued You get anchor. Anchor
 Waiting on you
 What needs your answer before it can go on.
-Story Kettle · since TIME STEPS Please try it Cents are cut off
+Story Kettle · since TIME Please try it Cents are cut off
 Before Nothing is added After Numbers are added Pull request
 factory approve jN factory decline jN "reason" Declining sends it back to the lead.
+STEPS
 New goal: Meadow · from Test owner, TIME Needed Text Why meadow matters.
 factory approve pN factory decline pN "reason"
 Blocked
 What is stuck or doesn't match git, and why.
-Story Violin · since TIME STEPS Because
-factory approve jN factory decline jN "reason" Declining ends the story.
-Story Kettle · doesn't match git, found TIME STEPS
-main already has this story's work, which the ledger doesn't expect
-Story Kettle · doesn't match git, found TIME STEPS
-Branch story-1 is at 1234567890, but the ledger says 0987654321
-Story Ribbon · doesn't match git, found TIME STEPS
-main already has this story's work, which the ledger doesn't expect
-Story Ribbon · doesn't match git, found TIME STEPS
-Branch story-1 is at 1234567890, but the ledger says 0987654321
+Story Violin · since TIME Because
+factory approve jN factory decline jN "reason" Declining ends the story. STEPS
+Story Kettle · doesn't match git, found TIME
+main already has this story's work, which the ledger doesn't expect STEPS
+Story Kettle · doesn't match git, found TIME
+Branch story-1 is at 1234567890, but the ledger says 0987654321 STEPS
+Story Ribbon · doesn't match git, found TIME
+main already has this story's work, which the ledger doesn't expect STEPS
+Story Ribbon · doesn't match git, found TIME
+Branch story-1 is at 1234567890, but the ledger says 0987654321 STEPS
 Running
 What the factory is working on now, or will start next.
 The runner is off. Start it with factory run
@@ -96,10 +97,10 @@ Changed so far
 What has happened in the factory, newest first.
 Done
 The newest finished stories, with their steps.
-Story Teapot · ended without merging TIME STEPS
-Before Sums are done by hand After Sums are done for me
-Story Opener · merged TIME STEPS
-Before Sums are done by hand After Sums are done for me. I only read them.
+Story Teapot · ended without merging TIME
+Before Sums are done by hand After Sums are done for me STEPS
+Story Opener · merged TIME
+Before Sums are done by hand After Sums are done for me. I only read them. STEPS
 Cost by workstream
 What everything has cost so far.
 Tokens Claude plan (est.) In progress None 0 $0.30 $0.30
@@ -112,7 +113,7 @@ Tokens Claude plan (est.) In progress Building 0 $0.30 $0.30
 """
 STEPS_SHOWN = re.compile(
     r"Check against decisions: .*? Record what changed: "
-    r"(still to come|not reached|done Attempt 1: .*? Because)"
+    r"(still to come|not reached|done Attempt 1: .*? Because No cost recorded)"
 )
 
 
@@ -301,8 +302,10 @@ def test_an_opened_story_keeps_everything_its_entry_shows(busy_factory):
         assert in_entry & set(page.list_shown()) <= set(page.list_shown(entry_id))
     entry_id = find_entry_id(page, "Kettle")
     shown = page.list_shown(entry_id)
+    [path] = [element for element in shown if element.is_path()]
+    in_path = set(path.list_elements()) & set(shown)
     # The four steps before the demo and the demo itself.
-    assert len([element for element in shown if element.tag == "details"]) == 5
+    assert len([element for element in in_path if element.tag == "details"]) == 5
     assert PULL_REQUEST in [element.attributes.get("href") for element in shown]
     text = page.read_shown(entry_id)
     for part in ("Please try it", "Cents are cut off", "Numbers are added"):

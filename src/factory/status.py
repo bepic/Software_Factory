@@ -88,16 +88,23 @@ select exists (
 ) as is_on
 """
 
+# Both amounts stay empty when no run has recorded any.
+SUM_COSTS = """select sum(charged_cost_usd) as charged_usd,
+        sum(estimated_cost_usd) filter (where billing = 'subscription')
+            as subscription_usd
+    from factory.run"""
+
 # Goals, efforts and stories with their newest text and parent. An entity is created
 # when it is first approved, so the order of the ids is the order of approval.
 # A queued story is blocked while it has a flag, as in DRIFT.
-APPROVED_WORK = """
+APPROVED_WORK = f"""
 select entity.id, entity.kind, entity.name, version.body,
     parent.to_entity_id as parent_id, story.stage, story.finished, story.merged,
     case when story.state = 'queued' and exists (
         select from factory.drift_flag flag
         where flag.story_id = entity.id and flag.resolved_at is null
-    ) then 'blocked' else story.state end as state
+    ) then 'blocked' else story.state end as state,
+    cost.subscription_usd, cost.charged_usd
 from factory.entity
 join lateral (select id, body from factory.entity_version
               where entity_id = entity.id
@@ -105,6 +112,7 @@ join lateral (select id, body from factory.entity_version
 left join factory.link parent
     on parent.from_version_id = version.id and parent.kind = 'part_of'
 left join factory.story_state story on story.story_id = entity.id
+cross join lateral ({SUM_COSTS} where run.subject_id = entity.id) cost
 where entity.kind in ('goal', 'epic', 'story') order by entity.id
 """
 
@@ -193,7 +201,7 @@ where state.finished order by event.happened_at desc limit %s
 # An attempt is a job the runner recorded a result for. The owner's answer is a
 # second verdict on the same job. An interrupted job is claimed again, so only its
 # first claim tells when the attempt started.
-ATTEMPTS = """
+ATTEMPTS = f"""
 select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     coalesce(verdict.evidence -> 'problems', '[]') as problems,
     verdict.explanation, agent.name as agent,
@@ -209,12 +217,7 @@ left join factory.run on run.id = verdict.run_id
 left join factory.entity agent on agent.id = run.agent_id
 left join factory.verdict answer
     on answer.job_id = job.id and answer.given_by_id is not null
-cross join lateral (
-    select sum(charged_cost_usd) as charged_usd,
-        sum(estimated_cost_usd) filter (where billing = 'subscription')
-            as subscription_usd
-    from factory.run where run.job_id = job.id
-) cost
+cross join lateral ({SUM_COSTS} where run.job_id = job.id) cost
 where job.story_id = any(%s::bigint[]) order by job.id
 """
 

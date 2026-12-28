@@ -65,8 +65,9 @@ th:first-child, td:first-child { min-width: 130px; text-align: left;
 ul { padding-left: 1.2rem; margin: .5rem 0; }
 .path { list-style: none; padding: 0; margin: .35rem 0; }
 .path [aria-current] { font-weight: 600; }
-.step { margin-left: 1.2rem; padding: .2rem 0; }
-:target .step { box-sizing: border-box; min-height: 3.5rem; padding: 1rem 0; }
+.step, summary { margin-left: 1.2rem; padding: .2rem 0; }
+:target .step, :target summary { box-sizing: border-box; min-height: 3.5rem;
+  padding: 1rem 0; }
 :target .path > li { border-top: 1px solid var(--line); }
 summary { cursor: pointer; list-style-position: outside; }
 .attempt { background: var(--box); border-radius: 6px; font-weight: 400;
@@ -90,7 +91,14 @@ a.row::after { content: ""; position: absolute; top: 50%; right: 1.125rem;
   width: .5rem; height: .5rem; margin-top: -.3rem; border: solid var(--blue);
   border-width: 2px 2px 0 0; transform: rotate(45deg); }
 .when-opened { display: none; }
-:target > .when-opened { display: block; }
+:target .when-opened { display: block; }
+/* The parts of a story only stand apart while it is opened. */
+:target .part { margin-top: 2.25rem; }
+.part h4 { font-size: 1.25rem; margin-bottom: .5rem; }
+.part summary h4 { display: inline; }
+.simple { background: var(--box); border-radius: 8px; padding: .75rem 1rem; }
+.choice { border: 1px solid var(--line); border-radius: 8px; margin: .75rem 0;
+  padding: .75rem 1rem 0; }
 .item:target > h3 { font-size: 1.75rem; line-height: 1.25; }
 /* A browser that doesn't know :has() skips these rules and shows the whole page. */
 body:has(.item:target) > h1 { font-size: 1rem; }
@@ -101,7 +109,7 @@ section:has(> .item:target) > :not(:target) { display: none; }
 # A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
 FIRST_SENTENCE = re.compile(r""".*?[.!?]["')\]]*(?=\s+[^\sa-z])""", re.DOTALL)
 
-# A reload would close the step someone is reading.
+# A reload would close what someone is reading.
 SCRIPT = """
 setInterval(() => {
   if (!document.querySelector("details[open]")) location.reload();
@@ -129,6 +137,45 @@ CHOICE_LABELS = {
     "alternative": "The alternative",
     "alternative_means": "What the alternative means for you",
 }
+
+NOTHING_UNSURE = "Nothing the planner knows of"
+NO_CHOICES = "No choices to make"
+
+# The order of the parts in an opened story. What the owner needs first comes first.
+ORDER_UNDER_WAY = ("steps", "explanation", "change", "choices", "worked_when")
+ORDER_AT_DEMO = ("worked_when", "question", "explanation", "steps", "choices")
+ORDER_WHEN_FINISHED = (
+    "explanation",
+    "change",
+    "steps",
+    "choices",
+    "worked_when",
+    "pull_request",
+)
+ORDER_WHEN_STOPPED = (
+    "question",
+    "explanation",
+    "change",
+    "steps",
+    "choices",
+    "worked_when",
+)
+
+MEANING_OF_MERGED = "Merged means finished and part of your factory."
+MEANING_OF_ENDED = (
+    "Ended without merging means it stopped before it became part of your factory."
+)
+ABOUT_PULL_REQUEST = (
+    "A pull request is the page on GitHub that shows everything that changed."
+)
+ABOUT_OLDER_STORIES = (
+    "This story is older than the breakdown, so it has no simple words, choices or "
+    "signs that it worked."
+)
+ABOUT_STORY_COST = (
+    "The Claude plan amount is an estimate, not a bill. Copilot is charged. "
+    "Planning is not included."
+)
 
 # The stages of a story in order, in the owner's words.
 STEP_NAMES = {
@@ -244,7 +291,7 @@ def render(status: Status, now: datetime) -> str:
 
 
 def _link_stories(status: Status) -> None:
-    """Give each story on the map one entry to open, and that entry its extra lines."""
+    """Give each story on the map one entry to open, and that entry what it adds."""
     # A queued story with a mismatch has no other entry. A finished story opens under
     # "Done" or not at all.
     mismatches = [flag for flag in status.drift if flag["state"] in CURRENT_STATES]
@@ -258,29 +305,35 @@ def _link_stories(status: Status) -> None:
         opened = entries.get(story["id"])
         story["has_entry"] = opened is not None
         if opened:
-            other_mismatches = [
+            opened["approved"] = story
+            opened["effort"] = efforts.get(story["parent_id"])
+            opened["other_mismatches"] = [
                 flag["detail"]
                 for flag in status.drift
                 if flag["story_id"] == story["id"] and flag is not opened
             ]
-            opened["when_opened"] = _show_when_opened(
-                story, efforts.get(story["parent_id"]), other_mismatches
-            )
 
 
-def _show_when_opened(
-    story: dict[str, Any], effort: str | None, mismatches: list[str]
-) -> str:
-    """Show the lines that an entry only has while its story is opened."""
+def _show_top(entry: dict[str, Any], has_question: bool) -> str:
+    """Show what stands above the parts of an opened story."""
+    story, effort = entry["approved"], entry["effort"]
     shown_effort = f"Effort: {escape(effort)}" if effort else "No effort"
-    shown_mismatches = "".join(
-        f"<p>Doesn't match git: {escape(mismatch)}</p>" for mismatch in mismatches
-    )
+    meaning = MEANING_OF_MERGED if story["merged"] else MEANING_OF_ENDED
     return (
         '<div class="when-opened">'
         f'<p><a href="#map-{story["id"]}">Back to the map</a></p>'
         f"<p><b>{escape(_find_outcome(story['body']))}</b></p>"
-        f'<p class="soft">{shown_effort}</p>{shown_mismatches}</div>'
+        f'<p class="soft">{shown_effort}</p>'
+        f"{f'<p>{meaning}</p>' if story['finished'] else ''}"
+        f"{'' if has_question else _show_other_mismatches(entry)}</div>"
+    )
+
+
+def _show_other_mismatches(entry: dict[str, Any]) -> str:
+    """Show the mismatches that home lists as entries of their own."""
+    return "".join(
+        f'<p class="when-opened">Doesn\'t match git: {escape(mismatch)}</p>'
+        for mismatch in entry.get("other_mismatches", [])
     )
 
 
@@ -383,7 +436,7 @@ def _count_stories(stories: Rows) -> str:
     return (
         f'<div class="soft counts"><div>{len(stories)} {noun} in this effort</div>'
         f"<div>{', '.join(counts)}. "
-        "Merged means finished and part of your factory.</div></div>"
+        f"{MEANING_OF_MERGED}</div></div>"
     )
 
 
@@ -430,20 +483,33 @@ def _find_outcome(body: dict[str, Any]) -> str:
 def _show_job(job: dict[str, Any]) -> str:
     evidence = job["evidence"]
     problems = [problem[:600] for problem in evidence.get("problems", [])]
-    details = {name: evidence[name] for name in ("before", "after") if name in evidence}
+    is_at_demo = job["stage"] == "demo" and job["state"] == "waiting_on_owner"
     declined = (
         "sends it back to the lead" if job["stage_if_declined"] else "ends the story"
     )
     return _show_entry(
         job,
         f"since {_show_time(job['recorded_at'])}",
-        _show_path(job)
-        + f"<p>{escape(job['reason'][:1500])}</p>"
+        ORDER_AT_DEMO if is_at_demo else ORDER_WHEN_STOPPED,
+        question=f"<p>{escape(job['reason'][:1500])}</p>"
         + _show_problems(problems)
-        + _show_fields(details)
+        + _show_other_mismatches(job)
+        + (_show_demo_change(job) if is_at_demo else "")
         + _show_link(evidence.get("pull_request"))
         + _show_commands(f"j{job['job_id']}", f"Declining {declined}."),
     )
+
+
+def _show_demo_change(job: dict[str, Any]) -> str:
+    """Show before and after, on home only if the demo step recorded them."""
+    if "before" in job["evidence"]:
+        return _show_change(job["evidence"])
+    body = job["approved"]["body"]
+    return f'<div class="when-opened">{_show_change(body)}</div>'
+
+
+def _show_change(source: dict[str, Any]) -> str:
+    return _show_fields({"before": source["before"], "after": source["after"]})
 
 
 def _show_problems(problems: list[str]) -> str:
@@ -481,13 +547,19 @@ def _label_parts(body: dict[str, Any]) -> dict[str, Any]:
         {label: choice[name] for name, label in CHOICE_LABELS.items()}
         for choice in body["choices"]
     ]
-    shown = body | {
-        "unsure_about": body["unsure_about"] or "Nothing the planner knows of",
-        "choices": choices or "No choices to make",
+    return _label_fields(body | {"choices": choices or NO_CHOICES})
+
+
+def _label_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    """Put those fields of a story that are there in order, and label them."""
+    shown = dict(fields)
+    if shown.get("unsure_about") == []:
+        shown["unsure_about"] = NOTHING_UNSURE
+    labeled = {
+        label: shown[name] for name, label in PART_LABELS.items() if name in shown
     }
-    labeled = {label: shown[name] for name, label in PART_LABELS.items()}
     # A field the planner added is still something the owner approves.
-    others = {name: body[name] for name in body if name not in PART_LABELS}
+    others = {name: shown[name] for name in shown if name not in PART_LABELS}
     return labeled | others
 
 
@@ -506,7 +578,8 @@ def _show_drift(flag: dict[str, Any]) -> str:
     # A branch that belongs to no story has no path.
     if not flag["name"]:
         return _item("Git", note, detail)
-    return _show_entry(flag, note, _show_path(flag) + detail)
+    question = detail + _show_other_mismatches(flag)
+    return _show_entry(flag, note, ORDER_WHEN_STOPPED, question=question)
 
 
 def _show_path(story: dict[str, Any]) -> str:
@@ -535,13 +608,13 @@ def _show_step(title: str, attempts: Rows) -> str:
 
 def _show_attempt(number: int, attempt: dict[str, Any]) -> str:
     facts = [f"fix round {attempt['fix_round']}"] if attempt["fix_round"] else []
-    facts += [_show_duration(attempt["duration"]), *_list_costs(attempt)]
+    facts.append(_show_duration(attempt["duration"]))
     return (
         f'<div class="attempt"><b>Attempt {number}: {ENDINGS[attempt["result"]]}</b> '
         f'<span class="soft">· {" · ".join(facts)}</span>'
         f"<p>{escape(attempt['reason'])}</p>"
         f"{_show_problems(attempt['problems'])}{_show_explanation(attempt)}"
-        f"{_show_answer(attempt)}</div>"
+        f'{_show_answer(attempt)}<div class="soft">{_show_spent(attempt)}</div></div>'
     )
 
 
@@ -552,13 +625,14 @@ def _show_explanation(attempt: dict[str, Any]) -> str:
     return f"<p><b>The {author}'s explanation:</b> {escape(attempt['explanation'])}</p>"
 
 
-def _list_costs(attempt: dict[str, Any]) -> list[str]:
+def _show_spent(spender: dict[str, Any]) -> str:
+    """Show both kinds of cost of an attempt or a story, never added up."""
     costs = [
-        f"{label} {_show_dollars(attempt[name])}"
+        f"{label} {_show_dollars(spender[name])}"
         for name, label in KINDS_OF_COST.items()
-        if attempt[name] is not None
+        if spender[name] is not None
     ]
-    return costs or ["No cost recorded"]
+    return " · ".join(costs) or "No cost recorded"
 
 
 def _show_answer(attempt: dict[str, Any]) -> str:
@@ -588,8 +662,8 @@ def _show_running(status: Status) -> list[str]:
     for job in status.running:
         agent = f"by the {_tidy(job['agent']).lower()}, " if job["agent"] else ""
         note = f"{agent}since {_show_time(job['claimed_at'])}"
-        items.append(_show_entry(job, note, _show_path(job)))
-    items += [_show_entry(job, "queued", _show_path(job)) for job in status.queued]
+        items.append(_show_entry(job, note, ORDER_UNDER_WAY))
+    items += [_show_entry(job, "queued", ORDER_UNDER_WAY) for job in status.queued]
     if items and not status.runner_is_on:
         reminder = "<p>The runner is off. Start it with <code>factory run</code></p>"
         items.insert(0, reminder)
@@ -619,9 +693,9 @@ def _show_done(story: dict[str, Any]) -> str:
     return _show_entry(
         story,
         f"{_name_ending(story)} {_show_time(story['happened_at'])}",
-        _show_path(story)
-        + _show_fields({"before": story["before"], "after": story["after"]})
-        + _show_link(story["pull_request"]),
+        ORDER_WHEN_FINISHED,
+        change=_show_change(story),
+        pull_request=_show_link(story["pull_request"]),
     )
 
 
@@ -666,14 +740,103 @@ def _show_costs(title: str, line: str, rows: Rows) -> str:
     )
 
 
-def _show_entry(story: dict[str, Any], note: str, content: str) -> str:
-    """Show an entry of a story. Only one of them opens from the map."""
-    if "when_opened" not in story:
-        return _item(story["name"], note, content, "Story")
+def _show_entry(
+    entry: dict[str, Any],
+    note: str,
+    order: tuple[str, ...],
+    question: str = "",
+    change: str = "",
+    pull_request: str = "",
+) -> str:
+    """Show an entry of a story, with its parts in this order.
+
+    The question, change and pull request are markup that home shows too.
+    """
+    is_stuck = entry["state"] == "blocked"
+    parts = {
+        "question": _show_part(
+            "Why it is stuck" if is_stuck else "What needs your answer", question
+        ),
+        "change": _show_part("Before and after", change),
+        "steps": _show_part("Steps", _show_path(entry)),
+        "pull_request": _show_part("Pull request", pull_request),
+    }
+    # Only one entry of a story opens from the map.
+    if "approved" not in entry:
+        shown = "".join(parts.get(name, "") for name in order)
+        return _item(entry["name"], note, shown, "Story")
+    story = entry["approved"]
+    parts |= _show_breakdown(story["body"])
+    if not change:
+        parts["change"] = _show_hidden_part(
+            "Before and after", _show_change(story["body"])
+        )
+    content = (
+        _show_top(entry, has_question=question != "")
+        + "".join(parts.get(name, "") for name in order)
+        + _show_rest(story["body"])
+        + _show_story_cost(story)
+    )
     # The id never changes, so a reload shows the same story after it moved on.
-    item_id = f"story-{story['story_id']}"
-    content = story["when_opened"] + content
-    return _item(story["name"], note, content, "Story", item_id)
+    item_id = f"story-{entry['story_id']}"
+    return _item(entry["name"], note, content, "Story", item_id)
+
+
+def _show_part(title: str, content: str) -> str:
+    """Show a part of a story. Home shows it too, but without its heading."""
+    if not content:
+        return ""
+    return f'<div class="part"><h4 class="when-opened">{title}</h4>{content}</div>'
+
+
+def _show_hidden_part(title: str, content: str) -> str:
+    """Show a part that is only there while its story is opened."""
+    return f'<div class="part when-opened"><h4>{title}</h4>{content}</div>'
+
+
+def _show_breakdown(body: dict[str, Any]) -> dict[str, str]:
+    """Show the parts that explain a story, or one line if it has none."""
+    if not _explains_itself(body):
+        line = f'<p class="part when-opened">{ABOUT_OLDER_STORIES}</p>'
+        return {"explanation": line}
+    explanation = f'<div class="simple">{escape(body["explanation"])}</div>'
+    choices = "".join(_show_choice(choice) for choice in body["choices"])
+    signs = _show_value(body["worked_when"])
+    return {
+        "explanation": _show_hidden_part(PART_LABELS["explanation"], explanation),
+        "choices": _show_hidden_part("Choices", choices or f"<p>{NO_CHOICES}</p>"),
+        "worked_when": _show_hidden_part(PART_LABELS["worked_when"], signs),
+    }
+
+
+def _show_choice(choice: dict[str, str]) -> str:
+    pick = {CHOICE_LABELS[name]: choice[name] for name in ("pick", "pick_means")}
+    return (
+        f'<div class="choice"><b>{escape(choice["question"])}</b>{_show_fields(pick)}'
+        f"<details><summary>{CHOICE_LABELS['alternative']}</summary>"
+        f"<p>{escape(choice['alternative'])}</p>"
+        f"<p>{escape(choice['alternative_means'])}</p></details></div>"
+    )
+
+
+def _show_rest(body: dict[str, Any]) -> str:
+    """Show what was approved and has no other place in an opened story."""
+    shown_above = {"outcome", "before", "after"}
+    if _explains_itself(body):
+        shown_above |= {"explanation", "choices", "worked_when"}
+    rest = {name: body[name] for name in body if name not in shown_above}
+    return (
+        '<details class="part when-opened">'
+        "<summary><h4>The rest of what you approved</h4></summary>"
+        f"{_show_fields(_label_fields(rest))}</details>"
+    )
+
+
+def _show_story_cost(story: dict[str, Any]) -> str:
+    has_cost = any(story[name] is not None for name in KINDS_OF_COST)
+    note = f'<p class="soft">{ABOUT_STORY_COST}</p>' if has_cost else ""
+    title = "What it cost" if story["finished"] else "What it cost so far"
+    return _show_hidden_part(title, f"<p>{_show_spent(story)}</p>{note}")
 
 
 def _item(
@@ -719,7 +882,10 @@ def _show_commands(item: str, note: str = "") -> str:
 def _show_link(address: str | None) -> str:
     if not address or not address.startswith("https://"):
         return ""
-    return f'<p><a href="{escape(address)}">Pull request</a></p>'
+    return (
+        f'<p><a href="{escape(address)}">Pull request</a></p>'
+        f'<p class="soft when-opened">{ABOUT_PULL_REQUEST}</p>'
+    )
 
 
 def _show_time(moment: datetime) -> str:

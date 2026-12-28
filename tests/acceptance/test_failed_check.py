@@ -393,8 +393,8 @@ def test_attempts_from_before_keep_their_raw_text(factory, fail_checks):
 
     [old_attempt] = read_attempts(factory, "demo", "Old story")
     shown = re.escape(f"{reason} {' '.join(old_text.split())}")
-    facts = r"· \d+ s · No cost recorded"
-    assert re.fullmatch(rf": Asked you {facts} {shown}", old_attempt.strip())
+    expected = rf": Asked you · \d+ s {shown} No cost recorded"
+    assert re.fullmatch(expected, old_attempt.strip())
     old_row = find_rows(factory, "Old story")["Pull request and demo"]
     assert old_text in read_exact_text(old_row)
 

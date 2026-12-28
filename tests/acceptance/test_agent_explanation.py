@@ -127,11 +127,11 @@ def test_attempts_from_before_look_the_same_next_to_explained_ones(factory):
     assert_explained(new_tests, TESTS_RESULT, "test writer", ABOUT_TESTS)
     assert_explained(new_build, BUILD_RESULT, "lead", ABOUT_BUILD)
 
-    facts = r"· \d+ s · No cost recorded"
+    time, cost = r"· \d+ s", "No cost recorded"
     [old_tests] = read_attempts(factory, "test_writing", "Old story")
     [old_build] = read_attempts(factory, "building", "Old story")
-    assert re.fullmatch(rf": Passed {facts} {TESTS_RESULT}", old_tests.strip())
-    assert re.fullmatch(rf": Asked you {facts} {asked}", old_build.strip())
+    assert re.fullmatch(rf": Passed {time} {TESTS_RESULT} {cost}", old_tests.strip())
+    assert re.fullmatch(rf": Asked you {time} {asked} {cost}", old_build.strip())
 
 
 def test_the_explanations_are_not_passed_on_to_later_agents(story):
