@@ -44,7 +44,8 @@ def test_a_proposal_waits_with_the_command_that_approves_it(factory):
     assert f"factory approve p{proposal_id}" in waiting
 
     ledger.decide(factory.owner, f"p{proposal_id}", factory.person_id, True)
-    assert read_section(factory, "Waiting on you", "Blocked").strip() == "Nothing."
+    waiting = read_section(factory, "Waiting on you", "Blocked").strip()
+    assert waiting == "What needs your answer before it can go on. Nothing."
 
 
 def test_a_change_shows_what_it_replaces(factory):
@@ -181,8 +182,8 @@ def test_goals_and_efforts_are_labeled(factory):
         ledger.approve_proposal(factory.owner, proposal_id, factory.person_id)
 
     work = read_section(factory, "What we are building and why", "Waiting on you")
-    assert "Goal: Harbor" in work
-    assert "Effort: Lantern" in work
+    assert "Goal Harbor" in work
+    assert "Effort Lantern" in work
 
 
 def test_a_first_sentence_is_not_cut_at_an_abbreviation():
