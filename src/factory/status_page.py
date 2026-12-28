@@ -42,6 +42,11 @@ summary { cursor: pointer; list-style-position: outside; }
 .stories { list-style: none; padding: 0; }
 .stories > li { padding: .1rem 0 .1rem .75rem; margin: .6rem 0;
   border-left: 2px solid var(--line); }
+.stories a { display: block; color: inherit; }
+.when-opened { display: none; }
+:target > .when-opened { display: block; }
+/* A browser that doesn't know :has() skips this rule and shows the whole page. */
+body:has(> .item:target) > :not(h1, :target) { display: none; }
 """
 
 # A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
@@ -128,6 +133,7 @@ def write_status_page(connection: psycopg.Connection, path: Path) -> None:
 
 
 def render(status: Status, now: datetime) -> str:
+    _link_stories(status)
     waiting = [job for job in status.stopped_jobs if job["state"] != "blocked"]
     blocked = [job for job in status.stopped_jobs if job["state"] == "blocked"]
     waiting_count = (
@@ -163,6 +169,47 @@ def render(status: Status, now: datetime) -> str:
         f"<body><h1>Factory status</h1>"
         f'<div class="soft">Written {_show_time(now)}</div>'
         f"{''.join(sections)}</body></html>\n"
+    )
+
+
+def _link_stories(status: Status) -> None:
+    """Give each story on the map one entry to open, and that entry its extra lines."""
+    # A queued story with a mismatch has no other entry. A finished story opens under
+    # "Done" or not at all.
+    mismatches = [flag for flag in status.drift if flag["state"] in CURRENT_STATES]
+    listed = status.stopped_jobs + status.running + status.queued + status.done
+    entries: dict[int, dict[str, Any]] = {}
+    for entry in listed + mismatches:
+        entries.setdefault(entry["story_id"], entry)
+    work = status.approved_work
+    efforts = {entry["id"]: entry["name"] for entry in work if entry["kind"] == "epic"}
+    for story in [entry for entry in work if entry["kind"] == "story"]:
+        opened = entries.get(story["id"])
+        story["has_entry"] = opened is not None
+        if opened:
+            other_mismatches = [
+                flag["detail"]
+                for flag in status.drift
+                if flag["story_id"] == story["id"] and flag is not opened
+            ]
+            opened["when_opened"] = _show_when_opened(
+                story, efforts.get(story["parent_id"]), other_mismatches
+            )
+
+
+def _show_when_opened(
+    story: dict[str, Any], effort: str | None, mismatches: list[str]
+) -> str:
+    """Show the lines that an entry only has while its story is opened."""
+    shown_effort = f"Effort: {escape(effort)}" if effort else "No effort"
+    shown_mismatches = "".join(
+        f"<p>Doesn't match git: {escape(mismatch)}</p>" for mismatch in mismatches
+    )
+    return (
+        '<div class="when-opened">'
+        f'<p><a href="#map-{story["id"]}">Back to the map</a></p>'
+        f"<p><b>{escape(_find_outcome(story['body']))}</b></p>"
+        f'<p class="soft">{shown_effort}</p>{shown_mismatches}</div>'
     )
 
 
@@ -252,12 +299,22 @@ def _count_stories(stories: Rows) -> str:
 
 def _show_stories(stories: Rows) -> str:
     rows = "".join(
-        f'<li><div class="soft">{_describe_state(story)}</div>'
-        f"<div><b>{escape(_find_outcome(story['body']))}</b></div>"
-        f"<div>{escape(story['name'])}</div></li>"
+        f'<li id="map-{story["id"]}">'
+        f'<div class="soft">{_describe_state(story)}</div>{_show_promise(story)}</li>'
         for story in stories
     )
     return f'<ul class="stories">{rows}</ul>' if rows else ""
+
+
+def _show_promise(story: dict[str, Any]) -> str:
+    """Show what the owner gets, as a link if the story has an entry to open."""
+    promise = (
+        f"<div><b>{escape(_find_outcome(story['body']))}</b></div>"
+        f"<div>{escape(story['name'])}</div>"
+    )
+    if not story["has_entry"]:
+        return promise
+    return f'<a href="#story-{story["id"]}">{promise}</a>'
 
 
 def _describe_state(story: dict[str, Any]) -> str:
@@ -286,8 +343,8 @@ def _show_job(job: dict[str, Any]) -> str:
     declined = (
         "sends it back to the lead" if job["stage_if_declined"] else "ends the story"
     )
-    return _item(
-        job["name"],
+    return _show_entry(
+        job,
         f"since {_show_time(job['recorded_at'])}",
         _show_path(job)
         + f"<p>{escape(job['reason'][:1500])}</p>"
@@ -353,12 +410,12 @@ def _show_example(example: dict[str, Any]) -> str:
 
 
 def _show_drift(flag: dict[str, Any]) -> str:
-    return _item(
-        flag["name"] or "Git",
-        f"doesn't match git, found {_show_time(flag['found_at'])}",
-        # A branch that belongs to no story has no path.
-        (_show_path(flag) if flag["name"] else "") + f"<p>{escape(flag['detail'])}</p>",
-    )
+    note = f"doesn't match git, found {_show_time(flag['found_at'])}"
+    detail = f"<p>{escape(flag['detail'])}</p>"
+    # A branch that belongs to no story has no path.
+    if not flag["name"]:
+        return _item("Git", note, detail)
+    return _show_entry(flag, note, _show_path(flag) + detail)
 
 
 def _show_path(story: dict[str, Any]) -> str:
@@ -440,8 +497,8 @@ def _show_running(status: Status) -> list[str]:
     for job in status.running:
         agent = f"by the {_tidy(job['agent']).lower()}, " if job["agent"] else ""
         note = f"{agent}since {_show_time(job['claimed_at'])}"
-        items.append(_item(job["name"], note, _show_path(job)))
-    items += [_item(job["name"], "queued", _show_path(job)) for job in status.queued]
+        items.append(_show_entry(job, note, _show_path(job)))
+    items += [_show_entry(job, "queued", _show_path(job)) for job in status.queued]
     if items and not status.runner_is_on:
         reminder = "<p>The runner is off. Start it with <code>factory run</code></p>"
         items.insert(0, reminder)
@@ -464,8 +521,8 @@ def _show_changes(status: Status) -> str:
 
 
 def _show_done(story: dict[str, Any]) -> str:
-    return _item(
-        story["name"],
+    return _show_entry(
+        story,
         f"{_name_ending(story)} {_show_time(story['happened_at'])}",
         _show_path(story)
         + _show_fields({"before": story["before"], "after": story["after"]})
@@ -509,10 +566,20 @@ def _show_costs(title: str, rows: Rows) -> str:
     )
 
 
-def _item(name: str, note: str, content: str) -> str:
+def _show_entry(story: dict[str, Any], note: str, content: str) -> str:
+    """Show an entry of a story. Only one of them opens from the map."""
+    if "when_opened" not in story:
+        return _item(story["name"], note, content)
+    # The id never changes, so a reload shows the same story after it moved on.
+    item_id = f"story-{story['story_id']}"
+    return _item(story["name"], note, story["when_opened"] + content, item_id)
+
+
+def _item(name: str, note: str, content: str, item_id: str = "") -> str:
     """Show one entry. The content is markup, the name and note are not."""
+    shown_id = f' id="{item_id}"' if item_id else ""
     return (
-        f'<div class="item"><h3>{escape(name)} '
+        f'<div class="item"{shown_id}><h3>{escape(name)} '
         f'<span class="soft">· {escape(note)}</span></h3>{content}</div>'
     )
 
