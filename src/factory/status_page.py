@@ -13,42 +13,89 @@ from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.story_parts import find_unusable_parts
 
 STYLE = """
-:root { color-scheme: light dark; --line: light-dark(#d9d9d4, #3b3b38);
-  --soft: light-dark(#66665f, #a3a39b); --mark: light-dark(#a34700, #ffab66);
-  --box: light-dark(#f6f6f3, #242422); }
-body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto;
-  padding: 0 1rem; }
-h1 { font-size: 1.5rem; margin: 0; } h2 { font-size: 1.15rem; margin: 2.25rem 0 .5rem; }
-h3 { font-size: 1rem; margin: 0; } h4 { font-size: 1rem; margin: 1rem 0 0; }
-.summary { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: .75rem 0; }
-.summary b { font-size: 1.25rem; } .urgent b { color: var(--mark); }
-.soft { color: var(--soft); } .item { background: var(--box); border-radius: 6px;
-  padding: .75rem 1rem; margin: .5rem 0; overflow-wrap: anywhere; }
+:root { color-scheme: light dark; --ground: light-dark(#f4f6f8, #12181f);
+  --card: light-dark(#ffffff, #1b232c); --text: light-dark(#16202b, #e8edf2);
+  --soft: light-dark(#4c5967, #a9b5c1); --line: light-dark(#d5dbe1, #34404c);
+  --blue: light-dark(#1d4ed8, #8fb2ff); --pale: light-dark(#e0e9ff, #22345c);
+  --box: light-dark(#e7ebef, #29333e); }
+body { font: 1rem/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 560px;
+  margin: 0 auto; padding: 1.5rem 1rem; background: var(--ground); color: var(--text);
+  overflow-wrap: anywhere; }
+h1 { font-size: 1.75rem; line-height: 1.25; margin: 0; }
+h2 { font-size: 1.5rem; line-height: 1.25; margin: 0; padding: .75rem 0 .5rem;
+  background: var(--ground); }
+h2::before { content: ""; display: block; width: 40px; height: 4px;
+  margin-bottom: .5rem; background: currentcolor; }
+h3, h4 { font-size: 1.125rem; line-height: 1.35; margin: 0 0 .35rem; }
+a { color: var(--blue); }
+.soft { color: var(--soft); font-size: .875rem; font-weight: 400; }
+.label { background: var(--box); color: var(--text); font-size: .875rem;
+  font-weight: 600; margin-right: .35rem; padding: .1rem .4rem; border-radius: 4px; }
+h3 .label, h4 .label { display: block; width: fit-content; margin-bottom: .35rem; }
+h2 + .soft { margin: 0 0 1rem; }
+/* This space is inside the section, so its heading stays until the next one comes. */
+section::after { content: ""; display: block; height: 2rem; }
+/* On a lower screen the heading would take too much of the room. */
+@media (min-height: 30rem) { h2 { position: sticky; top: 0; z-index: 1; } }
+/* Keeps what a link leads to below a section heading of two lines. */
+:target { scroll-margin-top: 7rem; }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .375rem; margin: 1rem 0 2.75rem; }
+.summary span { background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; padding: .5rem .375rem; color: var(--soft); font-size: .875rem;
+  line-height: 1.25; text-align: center; }
+.summary b { display: block; color: var(--text); font-size: 1.25rem; }
+.summary .urgent { background: var(--pale); border-color: var(--blue); }
+.summary .urgent, .summary .urgent b, .stories .urgent { color: var(--blue); }
+.item { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: .75rem 1rem; margin: .75rem 0; }
+.urgent > .item { border-color: var(--blue); }
 .item p { margin: .35rem 0; } dl { margin: .35rem 0; }
-dt { color: var(--soft); font-size: .9rem; } dd { margin: 0 0 .35rem; }
-code { background: light-dark(#e9e9e4, #333330); padding: .15rem .4rem;
-  border-radius: 4px; user-select: all; }
-.scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; }
-th, td { text-align: right; padding: .3rem .6rem; border-bottom: 1px solid var(--line);
-  white-space: nowrap; font-variant-numeric: tabular-nums; }
-th:first-child, td:first-child { text-align: left; white-space: normal; }
+dt { color: var(--soft); font-size: .875rem; } dd { margin: 0 0 .35rem; }
+code { font-family: ui-monospace, monospace; font-size: 1rem; background: var(--box);
+  padding: .15rem .4rem; border-radius: 4px; user-select: all; }
+.scroll { overflow-x: auto; }
+/* Breaking inside words would squeeze the names in a table to a letter per line. */
+table { border-collapse: collapse; width: 100%; overflow-wrap: normal; }
+th, td { font-size: .875rem; text-align: right; padding: .3rem .6rem;
+  border-bottom: 1px solid var(--line); white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { min-width: 130px; text-align: left;
+  white-space: normal; }
 ul { padding-left: 1.2rem; margin: .5rem 0; }
-.path { list-style: none; padding: 0; margin: .35rem 0; font-size: .9rem; }
-.path > li { padding: .2rem 0 .2rem 1.2rem; }
+.path { list-style: none; padding: 0; margin: .35rem 0; }
 .path [aria-current] { font-weight: 600; }
+.step { margin-left: 1.2rem; padding: .2rem 0; }
+:target .step { box-sizing: border-box; min-height: 3.5rem; padding: 1rem 0; }
+:target .path > li { border-top: 1px solid var(--line); }
 summary { cursor: pointer; list-style-position: outside; }
-.attempt { font-weight: 400; margin: .5rem 0; padding-left: .75rem;
-  border-left: 2px solid var(--line); white-space: pre-wrap; }
-.stories { list-style: none; padding: 0; }
-.stories > li { padding: .1rem 0 .1rem .75rem; margin: .6rem 0;
-  border-left: 2px solid var(--line); }
-.stories a { display: block; color: inherit; text-decoration: none; }
-/* Only the story's name is underlined. More than that makes the map hard to read. */
-.stories a > :last-child { text-decoration: underline; }
+.attempt { background: var(--box); border-radius: 6px; font-weight: 400;
+  margin: .5rem 0; padding: .75rem; white-space: pre-wrap; }
+/* The long line starts at the goal's card. A short one leads to each effort. */
+.efforts { margin: -.75rem 0 .75rem 12px; padding: .75rem 0 0 12px;
+  border-left: 1px solid var(--line); }
+.effort { position: relative; margin: 0 0 .75rem; }
+.effort:last-child { margin-bottom: 0; }
+.effort::before { content: ""; position: absolute; top: 1.5rem; left: -13px;
+  width: 12px; border-top: 1px solid var(--line); }
+/* The strip and the rows reach the edges of their card. */
+.counts { background: var(--box); margin: .75rem -1rem 0; padding: .5rem 1rem; }
+.stories { list-style: none; padding: 0; margin: 0 -1rem -.75rem; }
+.stories > li { border-top: 1px solid var(--line); }
+.row { display: block; box-sizing: border-box; min-height: 3.5rem;
+  padding: .75rem 1rem; }
+a.row { position: relative; padding-right: 2.5rem; color: inherit;
+  text-decoration: none; }
+a.row::after { content: ""; position: absolute; top: 50%; right: 1.125rem;
+  width: .5rem; height: .5rem; margin-top: -.3rem; border: solid var(--blue);
+  border-width: 2px 2px 0 0; transform: rotate(45deg); }
 .when-opened { display: none; }
 :target > .when-opened { display: block; }
-/* A browser that doesn't know :has() skips this rule and shows the whole page. */
-body:has(> .item:target) > :not(h1, :target) { display: none; }
+.item:target > h3 { font-size: 1.75rem; line-height: 1.25; }
+/* A browser that doesn't know :has() skips these rules and shows the whole page. */
+body:has(.item:target) > h1 { font-size: 1rem; }
+body:has(.item:target) > :not(h1, section:has(:target)) { display: none; }
+section:has(> .item:target) > :not(:target) { display: none; }
 """
 
 # A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
@@ -143,25 +190,47 @@ def render(status: Status, now: datetime) -> str:
     )
     sections = [
         _summarize(status, waiting_count, len(blocked) + len(status.drift)),
-        _section("What we are building and why", _show_work(status.approved_work)),
+        _section(
+            "What we are building and why",
+            "Your goals, the efforts that work toward them, and all their stories.",
+            _show_work(status.approved_work),
+        ),
         _section(
             "Waiting on you",
+            "What needs your answer before it can go on.",
             [_show_job(job) for job in waiting]
             + [_show_proposal(proposal) for proposal in status.proposals]
             + [_show_example(example) for example in status.examples_to_confirm],
+            is_urgent=True,
         ),
         _section(
             "Blocked",
+            "What is stuck or doesn't match git, and why.",
             [_show_job(job) for job in blocked]
             + [_show_drift(flag) for flag in status.drift],
+            is_urgent=True,
         ),
-        _section("Running", _show_running(status)),
+        _section(
+            "Running",
+            "What the factory is working on now, or will start next.",
+            _show_running(status),
+        ),
         _show_changes(status),
-        _section("Done", [_show_done(story) for story in status.done]),
+        _section(
+            "Done",
+            "The newest finished stories, with their steps.",
+            [_show_done(story) for story in status.done],
+        ),
         _show_examples(status.examples),
-        _show_costs("Cost by workstream", status.workstream_costs),
-        _show_costs("Cost by story", status.story_costs),
-        _show_costs("Cost by stage", status.stage_costs),
+        _show_costs(
+            "Cost by workstream",
+            "What everything has cost so far.",
+            status.workstream_costs,
+        ),
+        _show_costs("Cost by story", "What each story has cost.", status.story_costs),
+        _show_costs(
+            "Cost by stage", "What each kind of work has cost.", status.stage_costs
+        ),
     ]
     return (
         '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
@@ -229,9 +298,13 @@ def _summarize(status: Status, waiting: int, blocked: int) -> str:
     return f'<div class="summary">{shown}</div>'
 
 
-def _section(title: str, items: list[str]) -> str:
+def _section(title: str, line: str, items: list[str], is_urgent: bool = False) -> str:
+    """Show a section of the page. The line explains what is in it."""
     content = "".join(items) or '<p class="soft">Nothing.</p>'
-    return f"<h2>{title}</h2>{content}"
+    return (
+        f'<section class="{"urgent" if is_urgent else ""}"><h2>{title}</h2>'
+        f'<p class="soft">{line}</p>{content}</section>'
+    )
 
 
 def _show_work(work: Rows) -> list[str]:
@@ -244,7 +317,7 @@ def _show_work(work: Rows) -> list[str]:
     loose_efforts = _list_loose(efforts, goals)
     if loose_efforts:
         shown = _show_efforts(loose_efforts, stories)
-        groups.append(_show_group("Efforts without a goal", shown))
+        groups.append(_show_group("Efforts without a goal", "") + shown)
     loose_stories = _list_loose(stories, efforts)
     if loose_stories:
         shown = _show_stories(loose_stories)
@@ -262,14 +335,21 @@ def _list_loose(entries: Rows, parents: Rows) -> Rows:
     return [entry for entry in entries if entry["parent_id"] not in parent_ids]
 
 
-def _show_group(title: str, content: str) -> str:
-    """Show a group of work. The content is markup, the title is not."""
-    return f'<div class="item"><h3>{escape(title)}</h3>{content}</div>'
+def _show_group(title: str, content: str, label: str = "") -> str:
+    """Show the card of a group of work. The content is markup, the title is not."""
+    heading = f"<h3>{_show_label(label)}{escape(title)}</h3>"
+    return f'<div class="item">{heading}{content}</div>'
+
+
+def _show_label(label: str) -> str:
+    """Say what kind of thing the name or state after it belongs to."""
+    return f'<span class="label">{label}</span> ' if label else ""
 
 
 def _show_goal(goal: dict[str, Any], efforts: Rows, stories: Rows) -> str:
-    shown = _show_efforts(efforts, stories) or '<p class="soft">No efforts yet</p>'
-    return _show_group(f"Goal: {goal['name']}", _show_text(goal["body"]) + shown)
+    missing = "" if efforts else '<p class="soft">No efforts yet</p>'
+    card = _show_group(goal["name"], _show_text(goal["body"]) + missing, "Goal")
+    return card + _show_efforts(efforts, stories)
 
 
 def _show_text(body: dict[str, Any]) -> str:
@@ -277,16 +357,19 @@ def _show_text(body: dict[str, Any]) -> str:
 
 
 def _show_efforts(efforts: Rows, stories: Rows) -> str:
-    return "".join(
+    shown = "".join(
         _show_effort(effort, _list_parts(effort, stories)) for effort in efforts
     )
+    return f'<div class="efforts">{shown}</div>' if shown else ""
 
 
 def _show_effort(effort: dict[str, Any], stories: Rows) -> str:
-    progress = _count_stories(stories) if stories else "No stories yet"
+    missing = '<div class="soft">No stories yet</div>'
     return (
-        f"<h4>Effort: {escape(effort['name'])}</h4>{_show_text(effort['body'])}"
-        f'<div class="soft">{progress}</div>{_show_stories(stories)}'
+        f'<div class="item effort"><h4>{_show_label("Effort")}'
+        f"{escape(effort['name'])}</h4>{_show_text(effort['body'])}"
+        f"{_count_stories(stories) if stories else missing}"
+        f"{_show_stories(stories)}</div>"
     )
 
 
@@ -296,27 +379,33 @@ def _count_stories(stories: Rows) -> str:
     counts = [f"{merged} merged", f"{len(stories) - len(endings)} under way"]
     if len(endings) > merged:
         counts.append(f"{len(endings) - merged} ended without merging")
-    return " · ".join(counts)
+    noun = "story" if len(stories) == 1 else "stories"
+    return (
+        f'<div class="soft counts"><div>{len(stories)} {noun} in this effort</div>'
+        f"<div>{', '.join(counts)}. "
+        "Merged means finished and part of your factory.</div></div>"
+    )
 
 
 def _show_stories(stories: Rows) -> str:
     rows = "".join(
-        f'<li id="map-{story["id"]}">'
-        f'<div class="soft">{_describe_state(story)}</div>{_show_promise(story)}</li>'
-        for story in stories
+        f'<li id="map-{story["id"]}">{_show_row(story)}</li>' for story in stories
     )
     return f'<ul class="stories">{rows}</ul>' if rows else ""
 
 
-def _show_promise(story: dict[str, Any]) -> str:
-    """Show what the owner gets, as a link if the story has an entry to open."""
-    promise = (
-        f"<div><b>{escape(_find_outcome(story['body']))}</b></div>"
-        f"<div>{escape(story['name'])}</div>"
+def _show_row(story: dict[str, Any]) -> str:
+    """Show a story on the map, as a link if it has an entry to open."""
+    is_urgent = story["state"] in ("waiting_on_owner", "blocked")
+    content = (
+        f'<div class="soft">{_show_label("Story")}'
+        f'<span class="{"urgent" if is_urgent else ""}">{_describe_state(story)}</span>'
+        f"</div><div><b>{escape(_find_outcome(story['body']))}</b></div>"
+        f'<div class="soft">{escape(story["name"])}</div>'
     )
     if not story["has_entry"]:
-        return promise
-    return f'<a href="#story-{story["id"]}">{promise}</a>'
+        return f'<div class="row">{content}</div>'
+    return f'<a class="row" href="#story-{story["id"]}">{content}</a>'
 
 
 def _describe_state(story: dict[str, Any]) -> str:
@@ -437,11 +526,11 @@ def _show_path(story: dict[str, Any]) -> str:
 def _show_step(title: str, attempts: Rows) -> str:
     """Show a step, which can be opened if it has attempts. The title is markup."""
     if not attempts:
-        return title
+        return f'<div class="step">{title}</div>'
     shown = "".join(
         _show_attempt(number, attempt) for number, attempt in enumerate(attempts, 1)
     )
-    return f"<details><summary>{title}</summary>{shown}</details>"
+    return f'<details><summary class="step">{title}</summary>{shown}</details>'
 
 
 def _show_attempt(number: int, attempt: dict[str, Any]) -> str:
@@ -519,7 +608,11 @@ def _show_changes(status: Status) -> str:
         if len(status.changes) == CHANGES_SHOWN
         else ""
     )
-    return _section(f"Changed {since}", [f"<ul>{rows}</ul>{more}"] if rows else [])
+    return _section(
+        f"Changed {since}",
+        "What has happened in the factory, newest first.",
+        [f'<div class="item"><ul>{rows}</ul>{more}</div>'] if rows else [],
+    )
 
 
 def _show_done(story: dict[str, Any]) -> str:
@@ -544,10 +637,14 @@ def _show_examples(examples: Rows) -> str:
         f"{row['total'] - row['passed'] - row['failed']} not checked</li>"
         for row in examples
     )
-    return _section("Hidden examples", [f"<ul>{rows}</ul>"])
+    return _section(
+        "Hidden examples",
+        "How many hidden tests passed for each effort.",
+        [f'<div class="item"><ul>{rows}</ul></div>'],
+    )
 
 
-def _show_costs(title: str, rows: Rows) -> str:
+def _show_costs(title: str, line: str, rows: Rows) -> str:
     if not rows:
         return ""
     # A column nobody has spent on only makes the table harder to read.
@@ -561,9 +658,10 @@ def _show_costs(title: str, rows: Rows) -> str:
     )
     return _section(
         title,
+        line,
         [
-            f'<div class="scroll"><table><tr><th></th><th>Tokens</th>{head}</tr>'
-            f"{body}</table></div>"
+            '<div class="item scroll"><table>'
+            f"<tr><th></th><th>Tokens</th>{head}</tr>{body}</table></div>"
         ],
     )
 
@@ -571,17 +669,20 @@ def _show_costs(title: str, rows: Rows) -> str:
 def _show_entry(story: dict[str, Any], note: str, content: str) -> str:
     """Show an entry of a story. Only one of them opens from the map."""
     if "when_opened" not in story:
-        return _item(story["name"], note, content)
+        return _item(story["name"], note, content, "Story")
     # The id never changes, so a reload shows the same story after it moved on.
     item_id = f"story-{story['story_id']}"
-    return _item(story["name"], note, story["when_opened"] + content, item_id)
+    content = story["when_opened"] + content
+    return _item(story["name"], note, content, "Story", item_id)
 
 
-def _item(name: str, note: str, content: str, item_id: str = "") -> str:
+def _item(
+    name: str, note: str, content: str, label: str = "", item_id: str = ""
+) -> str:
     """Show one entry. The content is markup, the name and note are not."""
     shown_id = f' id="{item_id}"' if item_id else ""
     return (
-        f'<div class="item"{shown_id}><h3>{escape(name)} '
+        f'<div class="item"{shown_id}><h3>{_show_label(label)}{escape(name)} '
         f'<span class="soft">· {escape(note)}</span></h3>{content}</div>'
     )
 

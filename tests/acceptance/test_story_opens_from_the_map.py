@@ -48,53 +48,67 @@ BOLD_LINES = {
     "Ribbon": promise("Ribbon"),
     "Anchor": promise("Anchor"),
 }
-# What the page showed for these stories before a story could be opened. The list of
-# changes is left out, and STEPS stands for the seven steps.
+# All words of the page while no story is opened. The list of changes is left out, and
+# STEPS stands for the seven steps.
 WHOLE_PAGE = """
 Factory status Written TIME
 2 waiting on you 5 blocked 1 running 1 queued
 What we are building and why
-Goal: Harbor Why harbor matters.
-Effort: Sums & <i>totals</i> Why sums & <i>totals</i> matters.
-1 merged · 4 under way · 1 ended without merging
-merged Sums are done for me. Opener
-ended without merging You get teapot. Teapot
-Step 5 of 7: Pull request and demo, waiting on you You get kettle. Kettle
-Step 1 of 7: Check against decisions, blocked You get violin. Violin
-Step 3 of 7: Build, running You get saddle. Saddle
-Step 1 of 7: Check against decisions, blocked You get ribbon. Ribbon
+Your goals, the efforts that work toward them, and all their stories.
+Goal Harbor Why harbor matters.
+Effort Sums & <i>totals</i> Why sums & <i>totals</i> matters.
+6 stories in this effort
+1 merged, 4 under way, 1 ended without merging.
+Merged means finished and part of your factory.
+Story merged Sums are done for me. Opener
+Story ended without merging You get teapot. Teapot
+Story Step 5 of 7: Pull request and demo, waiting on you You get kettle. Kettle
+Story Step 1 of 7: Check against decisions, blocked You get violin. Violin
+Story Step 3 of 7: Build, running You get saddle. Saddle
+Story Step 1 of 7: Check against decisions, blocked You get ribbon. Ribbon
 Stories without an effort
-Step 1 of 7: Check against decisions, queued You get anchor. Anchor
+Story Step 1 of 7: Check against decisions, queued You get anchor. Anchor
 Waiting on you
-Kettle · since TIME STEPS Please try it Cents are cut off
+What needs your answer before it can go on.
+Story Kettle · since TIME STEPS Please try it Cents are cut off
 Before Nothing is added After Numbers are added Pull request
 factory approve jN factory decline jN "reason" Declining sends it back to the lead.
 New goal: Meadow · from Test owner, TIME Needed Text Why meadow matters.
 factory approve pN factory decline pN "reason"
 Blocked
-Violin · since TIME STEPS Because
+What is stuck or doesn't match git, and why.
+Story Violin · since TIME STEPS Because
 factory approve jN factory decline jN "reason" Declining ends the story.
-Kettle · doesn't match git, found TIME STEPS
+Story Kettle · doesn't match git, found TIME STEPS
 main already has this story's work, which the ledger doesn't expect
-Kettle · doesn't match git, found TIME STEPS
+Story Kettle · doesn't match git, found TIME STEPS
 Branch story-1 is at 1234567890, but the ledger says 0987654321
-Ribbon · doesn't match git, found TIME STEPS
+Story Ribbon · doesn't match git, found TIME STEPS
 main already has this story's work, which the ledger doesn't expect
-Ribbon · doesn't match git, found TIME STEPS
+Story Ribbon · doesn't match git, found TIME STEPS
 Branch story-1 is at 1234567890, but the ledger says 0987654321
 Running
+What the factory is working on now, or will start next.
 The runner is off. Start it with factory run
-Saddle · by the lead, since TIME STEPS
-Anchor · queued STEPS
+Story Saddle · by the lead, since TIME STEPS
+Story Anchor · queued STEPS
 Changed so far
+What has happened in the factory, newest first.
 Done
-Teapot · ended without merging TIME STEPS
+The newest finished stories, with their steps.
+Story Teapot · ended without merging TIME STEPS
 Before Sums are done by hand After Sums are done for me
-Opener · merged TIME STEPS
+Story Opener · merged TIME STEPS
 Before Sums are done by hand After Sums are done for me. I only read them.
-Cost by workstream Tokens Claude plan (est.) In progress None 0 $0.30 $0.30
-Cost by story Tokens Claude plan (est.) In progress Saddle 0 $0.30 $0.30
-Cost by stage Tokens Claude plan (est.) In progress Building 0 $0.30 $0.30
+Cost by workstream
+What everything has cost so far.
+Tokens Claude plan (est.) In progress None 0 $0.30 $0.30
+Cost by story
+What each story has cost.
+Tokens Claude plan (est.) In progress Saddle 0 $0.30 $0.30
+Cost by stage
+What each kind of work has cost.
+Tokens Claude plan (est.) In progress Building 0 $0.30 $0.30
 """
 STEPS_SHOWN = re.compile(
     r"Check against decisions: .*? Record what changed: "
@@ -215,7 +229,7 @@ def find_back_id(page, entry_id):
 
 def shorten(text):
     """Leave out what differs from run to run, and what other tests cover."""
-    text = re.sub(r"(Changed so far) .* (Done \w+ · )", r"\1 \2", text)
+    text = re.sub(r"(, newest first\.) .* (Done The newest )", r"\1 \2", text)
     text = STEPS_SHOWN.sub("STEPS", re.sub(TIME, "TIME", text))
     return re.sub(r"\b([jp])\d+\b", r"\1N", text)
 
@@ -305,8 +319,8 @@ def test_back_to_the_map_leads_to_the_place_of_the_story(busy_factory):
         assert find_row(page, name) in [target, *page.list_ancestors(target)]
 
 
-def test_the_whole_page_is_as_before_when_no_story_is_opened(busy_factory):
-    """Going back leaves something hidden, or the entries show their new lines."""
+def test_the_whole_page_is_shown_when_no_story_is_opened(busy_factory):
+    """A word is changed or missing, or going back leaves something hidden."""
     page = load_page(busy_factory)
 
     assert shorten(page.read_shown()) == " ".join(WHOLE_PAGE.split())
