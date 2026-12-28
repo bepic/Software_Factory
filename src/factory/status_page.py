@@ -42,7 +42,9 @@ summary { cursor: pointer; list-style-position: outside; }
 .stories { list-style: none; padding: 0; }
 .stories > li { padding: .1rem 0 .1rem .75rem; margin: .6rem 0;
   border-left: 2px solid var(--line); }
-.stories a { display: block; color: inherit; }
+.stories a { display: block; color: inherit; text-decoration: none; }
+/* Only the story's name is underlined. More than that makes the map hard to read. */
+.stories a > :last-child { text-decoration: underline; }
 .when-opened { display: none; }
 :target > .when-opened { display: block; }
 /* A browser that doesn't know :has() skips this rule and shows the whole page. */
