@@ -91,7 +91,10 @@ select exists (
 # Both amounts stay empty when no run has recorded any.
 SUM_COSTS = """select sum(charged_cost_usd) as charged_usd,
         sum(estimated_cost_usd) filter (where billing = 'subscription')
-            as subscription_usd
+            as subscription_usd,
+        count(*) filter (where outcome is not null and case billing
+            when 'subscription' then estimated_cost_usd else charged_cost_usd
+            end is null) as runs_without_cost
     from factory.run"""
 
 # Goals, efforts and stories with their newest text and parent. An entity is created
@@ -104,7 +107,7 @@ select entity.id, entity.kind, entity.name, version.body,
         select from factory.drift_flag flag
         where flag.story_id = entity.id and flag.resolved_at is null
     ) then 'blocked' else story.state end as state,
-    cost.subscription_usd, cost.charged_usd
+    cost.subscription_usd, cost.charged_usd, cost.runs_without_cost
 from factory.entity
 join lateral (select id, body from factory.entity_version
               where entity_id = entity.id

@@ -66,6 +66,13 @@ Story Step 5 of 7: Pull request and demo, waiting on you You get kettle. Kettle
 Story Step 1 of 7: Check against decisions, blocked You get violin. Violin
 Story Step 3 of 7: Build, running You get saddle. Saddle
 Story Step 1 of 7: Check against decisions, blocked You get ribbon. Ribbon
+What this effort has cost so far
+Claude plan: about $0.30
+You pay nothing extra for this. Your plan covers it.
+The amount is an estimate of what the work would cost without the plan.
+This counts all work on the stories above, also on unfinished ones, and on this
+effort's hidden tests. Planning comes on top. It is recorded only for the whole
+workstream: see "Cost by workstream" at the bottom.
 Stories without an effort
 Story Step 1 of 7: Check against decisions, queued You get anchor. Anchor
 Waiting on you
@@ -106,6 +113,7 @@ What everything has cost so far.
 Tokens Claude plan (est.) In progress None 0 $0.30 $0.30
 Cost by story
 What each story has cost.
+The total of an effort stands below its stories on the map: Sums & <i>totals</i>
 Tokens Claude plan (est.) In progress Saddle 0 $0.30 $0.30
 Cost by stage
 What each kind of work has cost.

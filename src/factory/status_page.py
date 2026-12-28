@@ -26,7 +26,7 @@ h2 { font-size: 1.5rem; line-height: 1.25; margin: 0; padding: .75rem 0 .5rem;
   background: var(--ground); }
 h2::before { content: ""; display: block; width: 40px; height: 4px;
   margin-bottom: .5rem; background: currentcolor; }
-h3, h4 { font-size: 1.125rem; line-height: 1.35; margin: 0 0 .35rem; }
+h3, h4, h5 { font-size: 1.125rem; line-height: 1.35; margin: 0 0 .35rem; }
 a { color: var(--blue); }
 .soft { color: var(--soft); font-size: .875rem; font-weight: 400; }
 .label { background: var(--box); color: var(--text); font-size: .875rem;
@@ -81,8 +81,11 @@ summary { cursor: pointer; list-style-position: outside; }
   width: 12px; border-top: 1px solid var(--line); }
 /* The strip and the rows reach the edges of their card. */
 .counts { background: var(--box); margin: .75rem -1rem 0; padding: .5rem 1rem; }
-.stories { list-style: none; padding: 0; margin: 0 -1rem -.75rem; }
+.stories { list-style: none; padding: 0; margin: 0 -1rem; }
+.stories:last-child { margin-bottom: -.75rem; }
 .stories > li { border-top: 1px solid var(--line); }
+.total { border-top: 1px solid var(--line); margin: 0 -1rem; padding: .75rem 1rem 0; }
+.total .soft + p { margin-top: .75rem; }
 .row { display: block; box-sizing: border-box; min-height: 3.5rem;
   padding: .75rem 1rem; }
 a.row { position: relative; padding-right: 2.5rem; color: inherit;
@@ -175,6 +178,21 @@ ABOUT_OLDER_STORIES = (
 ABOUT_STORY_COST = (
     "The Claude plan amount is an estimate, not a bill. Copilot is charged. "
     "Planning is not included."
+)
+
+# What stands before an effort's total of each kind of cost, and what that cost means.
+EFFORT_COST_LINES = {
+    "subscription_usd": (
+        "Claude plan: about",
+        "You pay nothing extra for this. Your plan covers it. The amount is an "
+        "estimate of what the work would cost without the plan.",
+    ),
+    "charged_usd": ("Copilot:", "This is charged, on top of your Claude plan."),
+}
+ABOUT_EFFORT_COST = (
+    "This counts all work on the stories above, also on unfinished ones, and on this "
+    "effort's hidden tests. Planning comes on top. It is recorded only for the whole "
+    'workstream: see "Cost by workstream" at the bottom.'
 )
 
 # The stages of a story in order, in the owner's words.
@@ -274,7 +292,12 @@ def render(status: Status, now: datetime) -> str:
             "What everything has cost so far.",
             status.workstream_costs,
         ),
-        _show_costs("Cost by story", "What each story has cost.", status.story_costs),
+        _show_costs(
+            "Cost by story",
+            "What each story has cost.",
+            status.story_costs,
+            _link_effort_costs(status.approved_work),
+        ),
         _show_costs(
             "Cost by stage", "What each kind of work has cost.", status.stage_costs
         ),
@@ -422,7 +445,53 @@ def _show_effort(effort: dict[str, Any], stories: Rows) -> str:
         f'<div class="item effort"><h4>{_show_label("Effort")}'
         f"{escape(effort['name'])}</h4>{_show_text(effort['body'])}"
         f"{_count_stories(stories) if stories else missing}"
-        f"{_show_stories(stories)}</div>"
+        f"{_show_stories(stories)}"
+        f"{_show_effort_cost(effort, stories) if stories else ''}</div>"
+    )
+
+
+def _show_effort_cost(effort: dict[str, Any], stories: Rows) -> str:
+    """Show both kinds of cost of an effort's stories and hidden tests."""
+    # The runs that write hidden tests are recorded on the effort itself.
+    spenders = [effort, *stories]
+    lines = ""
+    for name, (words, meaning) in EFFORT_COST_LINES.items():
+        amounts = [entry[name] for entry in spenders if entry[name] is not None]
+        if amounts:
+            lines += (
+                f"<p><b>{words} {_show_dollars(sum(amounts))}</b></p>"
+                f'<p class="soft">{meaning}</p>'
+            )
+    if lines:
+        lines += f'<p class="soft">{ABOUT_EFFORT_COST}</p>'
+    else:
+        lines = "<p>No cost recorded</p>"
+    missing = sum(entry["runs_without_cost"] for entry in spenders)
+    if missing:
+        lines += (
+            '<p class="soft">Times an agent finished without a recorded cost: '
+            f"{missing}. The real amounts may be higher.</p>"
+        )
+    # Not an .item, because a link to an .item hides the rest of the page.
+    return (
+        f'<div class="total" id="cost-{effort["id"]}">'
+        f"<h5>What this effort has cost so far</h5>{lines}</div>"
+    )
+
+
+def _link_effort_costs(work: Rows) -> str:
+    """Link to the total of each effort that has one."""
+    parent_ids = {entry["parent_id"] for entry in work if entry["kind"] == "story"}
+    links = ", ".join(
+        f'<a href="#cost-{entry["id"]}">{escape(entry["name"])}</a>'
+        for entry in work
+        if entry["kind"] == "epic" and entry["id"] in parent_ids
+    )
+    if not links:
+        return ""
+    return (
+        '<p class="soft">The total of an effort stands below its stories on the map: '
+        f"{links}</p>"
     )
 
 
@@ -718,7 +787,8 @@ def _show_examples(examples: Rows) -> str:
     )
 
 
-def _show_costs(title: str, line: str, rows: Rows) -> str:
+def _show_costs(title: str, line: str, rows: Rows, links: str = "") -> str:
+    """Show a table of costs. The links are markup that stands above it."""
     if not rows:
         return ""
     # A column nobody has spent on only makes the table harder to read.
@@ -734,8 +804,9 @@ def _show_costs(title: str, line: str, rows: Rows) -> str:
         title,
         line,
         [
+            links,
             '<div class="item scroll"><table>'
-            f"<tr><th></th><th>Tokens</th>{head}</tr>{body}</table></div>"
+            f"<tr><th></th><th>Tokens</th>{head}</tr>{body}</table></div>",
         ],
     )
 
