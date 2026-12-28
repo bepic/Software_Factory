@@ -18,6 +18,7 @@ from factory.status_page import (
     _show_duration,
     write_status_page,
 )
+from factory.story_parts import CHOICE_FIELDS
 
 
 def read_page(factory):
@@ -158,6 +159,21 @@ def test_an_explanation_cannot_add_markup(story):
     page = story.config.status_page.read_text()
     assert "<img" not in page
     assert "The lead's explanation:</b> &lt;img src=x&gt;" in page
+
+
+def test_an_approved_breakdown_cannot_add_markup(factory):
+    """The simple words or a choice reach an opened story without being escaped."""
+    markup = "<img src=x>"
+    body = dict.fromkeys(("outcome", "explanation", "why_now"), markup)
+    body |= dict.fromkeys(("before", "after"), markup) | {"demoable": True}
+    body |= dict.fromkeys(("worked_when", "unsure_about", "criteria"), [markup])
+    body["choices"] = [dict.fromkeys(CHOICE_FIELDS, markup)]
+    draft = Draft("story", "Add", body, "Needed")
+    proposal_id = ledger.propose_as_person(factory.owner, factory.person_id, draft)
+    ledger.approve_proposal(factory.owner, proposal_id, factory.person_id)
+
+    assert "In simple words" in read_page(factory)
+    assert "<img" not in factory.config.status_page.read_text()
 
 
 @pytest.mark.parametrize(
