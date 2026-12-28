@@ -1,6 +1,7 @@
 """Writes the status page. It is made from the ledger, so nobody edits it."""
 
 import os
+import re
 from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
@@ -18,7 +19,7 @@ STYLE = """
 body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto;
   padding: 0 1rem; }
 h1 { font-size: 1.5rem; margin: 0; } h2 { font-size: 1.15rem; margin: 2.25rem 0 .5rem; }
-h3 { font-size: 1rem; margin: 0; }
+h3 { font-size: 1rem; margin: 0; } h4 { font-size: 1rem; margin: 1rem 0 0; }
 .summary { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; margin: .75rem 0; }
 .summary b { font-size: 1.25rem; } .urgent b { color: var(--mark); }
 .soft { color: var(--soft); } .item { background: var(--box); border-radius: 6px;
@@ -38,7 +39,13 @@ ul { padding-left: 1.2rem; margin: .5rem 0; }
 summary { cursor: pointer; list-style-position: outside; }
 .attempt { font-weight: 400; margin: .5rem 0; padding-left: .75rem;
   border-left: 2px solid var(--line); white-space: pre-wrap; }
+.stories { list-style: none; padding: 0; }
+.stories > li { padding: .1rem 0 .1rem .75rem; margin: .6rem 0;
+  border-left: 2px solid var(--line); }
 """
+
+# A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
+FIRST_SENTENCE = re.compile(r""".*?[.!?]["')\]]*(?=\s+[^\sa-z])""", re.DOTALL)
 
 # A reload would close the step someone is reading.
 SCRIPT = """
@@ -128,6 +135,7 @@ def render(status: Status, now: datetime) -> str:
     )
     sections = [
         _summarize(status, waiting_count, len(blocked) + len(status.drift)),
+        _section("What we are building and why", _show_work(status.approved_work)),
         _section(
             "Waiting on you",
             [_show_job(job) for job in waiting]
@@ -175,6 +183,100 @@ def _summarize(status: Status, waiting: int, blocked: int) -> str:
 def _section(title: str, items: list[str]) -> str:
     content = "".join(items) or '<p class="soft">Nothing.</p>'
     return f"<h2>{title}</h2>{content}"
+
+
+def _show_work(work: Rows) -> list[str]:
+    """Show each goal with its efforts and their stories, then what has no parent."""
+    goals, efforts, stories = (
+        [entry for entry in work if entry["kind"] == kind]
+        for kind in ("goal", "epic", "story")
+    )
+    groups = [_show_goal(goal, _list_parts(goal, efforts), stories) for goal in goals]
+    loose_efforts = _list_loose(efforts, goals)
+    if loose_efforts:
+        shown = _show_efforts(loose_efforts, stories)
+        groups.append(_show_group("Efforts without a goal", shown))
+    loose_stories = _list_loose(stories, efforts)
+    if loose_stories:
+        shown = _show_stories(loose_stories)
+        groups.append(_show_group("Stories without an effort", shown))
+    return groups
+
+
+def _list_parts(parent: dict[str, Any], entries: Rows) -> Rows:
+    return [entry for entry in entries if entry["parent_id"] == parent["id"]]
+
+
+def _list_loose(entries: Rows, parents: Rows) -> Rows:
+    # An entry can also be part of something else, such as a workstream.
+    parent_ids = {parent["id"] for parent in parents}
+    return [entry for entry in entries if entry["parent_id"] not in parent_ids]
+
+
+def _show_group(title: str, content: str) -> str:
+    """Show a group of work. The content is markup, the title is not."""
+    return f'<div class="item"><h3>{escape(title)}</h3>{content}</div>'
+
+
+def _show_goal(goal: dict[str, Any], efforts: Rows, stories: Rows) -> str:
+    shown = _show_efforts(efforts, stories) or '<p class="soft">No efforts yet</p>'
+    return _show_group(f"Goal: {goal['name']}", _show_text(goal["body"]) + shown)
+
+
+def _show_text(body: dict[str, Any]) -> str:
+    return "".join(f"<div>{_show_value(value)}</div>" for value in body.values())
+
+
+def _show_efforts(efforts: Rows, stories: Rows) -> str:
+    return "".join(
+        _show_effort(effort, _list_parts(effort, stories)) for effort in efforts
+    )
+
+
+def _show_effort(effort: dict[str, Any], stories: Rows) -> str:
+    progress = _count_stories(stories) if stories else "No stories yet"
+    return (
+        f"<h4>Effort: {escape(effort['name'])}</h4>{_show_text(effort['body'])}"
+        f'<div class="soft">{progress}</div>{_show_stories(stories)}'
+    )
+
+
+def _count_stories(stories: Rows) -> str:
+    endings = [_name_ending(story) for story in stories if story["finished"]]
+    merged = endings.count("merged")
+    counts = [f"{merged} merged", f"{len(stories) - len(endings)} under way"]
+    if len(endings) > merged:
+        counts.append(f"{len(endings) - merged} ended without merging")
+    return " · ".join(counts)
+
+
+def _show_stories(stories: Rows) -> str:
+    rows = "".join(
+        f'<li><div class="soft">{_describe_state(story)}</div>'
+        f"<div><b>{escape(_find_outcome(story['body']))}</b></div>"
+        f"<div>{escape(story['name'])}</div></li>"
+        for story in stories
+    )
+    return f'<ul class="stories">{rows}</ul>' if rows else ""
+
+
+def _describe_state(story: dict[str, Any]) -> str:
+    # The ledger says merged before the last step is done, so finished comes first.
+    if story["finished"]:
+        return _name_ending(story)
+    number = list(STEP_NAMES).index(story["stage"]) + 1
+    return (
+        f"Step {number} of {len(STEP_NAMES)}: {STEP_NAMES[story['stage']]}, "
+        f"{CURRENT_STATES[story['state']]}"
+    )
+
+
+def _find_outcome(body: dict[str, Any]) -> str:
+    """Return what the owner gets. Stories from before have no line for it."""
+    if body.get("outcome"):
+        return str(body["outcome"])
+    first_sentence = FIRST_SENTENCE.match(body["after"])
+    return first_sentence[0] if first_sentence else body["after"]
 
 
 def _show_job(job: dict[str, Any]) -> str:
@@ -362,14 +464,17 @@ def _show_changes(status: Status) -> str:
 
 
 def _show_done(story: dict[str, Any]) -> str:
-    ending = "merged" if story["merged"] else "ended without merging"
     return _item(
         story["name"],
-        f"{ending} {_show_time(story['happened_at'])}",
+        f"{_name_ending(story)} {_show_time(story['happened_at'])}",
         _show_path(story)
         + _show_fields({"before": story["before"], "after": story["after"]})
         + _show_link(story["pull_request"]),
     )
+
+
+def _name_ending(story: dict[str, Any]) -> str:
+    return "merged" if story["merged"] else "ended without merging"
 
 
 def _show_examples(examples: Rows) -> str:
