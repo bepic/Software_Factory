@@ -29,8 +29,9 @@ h2::before { content: ""; display: block; width: 40px; height: 4px;
 h3, h4 { font-size: 1.125rem; line-height: 1.35; margin: 0 0 .35rem; }
 a { color: var(--blue); }
 .soft { color: var(--soft); font-size: .875rem; font-weight: 400; }
-.label { font-weight: 600; margin-right: .35rem; }
-h3 .label, h4 .label { display: block; }
+.label { background: var(--box); color: var(--text); font-size: .875rem;
+  font-weight: 600; margin-right: .35rem; padding: .1rem .4rem; border-radius: 4px; }
+h3 .label, h4 .label { display: block; width: fit-content; margin-bottom: .35rem; }
 h2 + .soft { margin: 0 0 1rem; }
 /* This space is inside the section, so its heading stays until the next one comes. */
 section::after { content: ""; display: block; height: 2rem; }
@@ -59,7 +60,8 @@ table { border-collapse: collapse; width: 100%; overflow-wrap: normal; }
 th, td { font-size: .875rem; text-align: right; padding: .3rem .6rem;
   border-bottom: 1px solid var(--line); white-space: nowrap;
   font-variant-numeric: tabular-nums; }
-th:first-child, td:first-child { text-align: left; white-space: normal; }
+th:first-child, td:first-child { min-width: 130px; text-align: left;
+  white-space: normal; }
 ul { padding-left: 1.2rem; margin: .5rem 0; }
 .path { list-style: none; padding: 0; margin: .35rem 0; }
 .path [aria-current] { font-weight: 600; }
@@ -341,7 +343,7 @@ def _show_group(title: str, content: str, label: str = "") -> str:
 
 def _show_label(label: str) -> str:
     """Say what kind of thing the name or state after it belongs to."""
-    return f'<span class="soft label">{label}</span> ' if label else ""
+    return f'<span class="label">{label}</span> ' if label else ""
 
 
 def _show_goal(goal: dict[str, Any], efforts: Rows, stories: Rows) -> str:
