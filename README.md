@@ -64,8 +64,12 @@ what it could reach.
 ./factory run                    # do every queued job, then stop
 ./factory approve p12            # items are on the status page
 ./factory decline j7 "Too slow"
+./factory change j7 "Shorter names"  # only for a question about size
 ./factory status                 # mark everything on the page as seen
 ```
+
+A change keeps a large story as one, and the lead makes it before the review. A
+note with `approve` is only a remark.
 
 The status page is at <http://127.0.0.1:8300>, on your computer only. It is written
 again after every step.

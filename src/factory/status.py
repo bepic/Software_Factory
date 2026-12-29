@@ -203,7 +203,8 @@ where state.finished order by event.happened_at desc limit %s
 
 # An attempt is a job the runner recorded a result for. The owner's answer is a
 # second verdict on the same job. An interrupted job is claimed again, so only its
-# first claim tells when the attempt started.
+# first claim tells when the attempt started. Handing the owner's change to the lead is
+# no attempt at the review, because no reviewer ran.
 ATTEMPTS = f"""
 select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     coalesce(verdict.evidence -> 'problems', '[]') as problems,
@@ -223,7 +224,9 @@ left join factory.entity agent on agent.id = run.agent_id
 left join factory.verdict answer
     on answer.job_id = job.id and answer.given_by_id is not null
 cross join lateral ({SUM_COSTS} where run.job_id = job.id) cost
-where job.story_id = any(%s::bigint[]) order by job.id
+where job.story_id = any(%s::bigint[])
+    and not verdict.evidence ? 'change_handed_over'
+order by job.id
 """
 
 CHANGES = """
