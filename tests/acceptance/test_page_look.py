@@ -44,12 +44,12 @@ from factory import ledger
 from factory.status_page import write_status_page
 
 LINES = {
-    TITLE: "Your goals, the efforts that work toward them, and all their stories.",
+    TITLE: "Your goals, the efforts that work toward them, and all their stories. "
+    "Tap a story to open it.",
     "Waiting on you": "What needs your answer before it can go on.",
     "Blocked": "What is stuck or doesn't match git, and why.",
     "Running": "What the factory is working on now, or will start next.",
     "Changed so far": "What has happened in the factory, newest first.",
-    "Done": "The newest finished stories, with their steps.",
     "Cost by workstream": "What everything has cost so far.",
     "Cost by story": "What each story has cost.",
     "Cost by stage": "What each kind of work has cost.",
@@ -104,11 +104,14 @@ def find_sticky(page, heading):
 
 
 def test_an_empty_section_still_has_its_line(factory):
-    """The line is missing when a section has nothing in it."""
+    """An empty section has no line, or an empty "Done" is still shown."""
     text = load_page(factory).read_shown()
 
-    for title in (TITLE, "Waiting on you", "Blocked", "Running", "Done"):
+    for title in (TITLE, "Waiting on you", "Blocked", "Running"):
         assert f"{title} {LINES[title]} Nothing." in text
+    # The last one is the list of changes.
+    assert text.count("Nothing.") == 5
+    assert "Done" not in text
 
 
 def test_what_is_not_a_story_has_no_story_label(factory):
@@ -314,7 +317,8 @@ def test_steps_are_high_rows_only_in_an_opened_story(open_page):
         opened = open_page(opened_id=entry_id)
         for step in list_steps(opened, entry_id):
             assert opened.read_least_height(step) >= ROW_HEIGHT, step.read_text()
-        for step in list_steps(home, entry_id):
+        # Home shows no steps of Opener, because it is finished.
+        for step in list_steps(home, entry_id) if name != "Opener" else ():
             assert home.read_least_height(step) < ROW_HEIGHT, step.read_text()
 
 

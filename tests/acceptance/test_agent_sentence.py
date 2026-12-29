@@ -259,19 +259,18 @@ def test_an_opened_step_adds_only_the_sentences_of_earlier_attempts(story):
     page = ShownPage(load_source(story))
     entry_id = find_entry_id(page, "Add numbers")
     step = find_step(page, entry_id, "reviewing")
-    at_home = page.read_shown(within=step)
     time, cost = r"· \d+ s", "No cost recorded"
     first = rf"Attempt 1: Asked you {time} Unclear Say what it does "
     first += rf"You approved: Go ahead {cost}"
     second = rf"Attempt 2: Passed {time} Clear {cost}"
-    assert re.fullmatch(rf"Review: done {first} {second}", at_home), at_home
 
     shown = page.read_shown(entry_id, within=step)
     before, *after = shown.split(f"Reviewer: {FIRST} ")
     assert len(after) == 1, f"The earlier sentence is there {len(after)} times"
     assert re.search(rf"Attempt 1: Asked you( {time})? $", before), before
     # Only the closed step shows the newest sentence.
-    assert (before + after[0]).replace(f"{passed} ", "", 1) == at_home
+    others = (before + after[0]).replace(f"{passed} ", "", 1)
+    assert re.fullmatch(rf"Review: done {first} {second}", others), others
 
 
 def test_no_sentence_is_shown_while_no_story_is_opened(story):

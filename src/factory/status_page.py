@@ -90,10 +90,9 @@ summary { cursor: pointer; list-style-position: outside; }
 .total { border-top: 1px solid var(--line); margin: 0 -1rem; padding: .75rem 1rem 0; }
 .total .soft + p { margin-top: .75rem; }
 .row { display: block; box-sizing: border-box; min-height: 3.5rem;
-  padding: .75rem 1rem; }
-a.row { position: relative; padding-right: 2.5rem; color: inherit;
+  padding: .75rem 2.5rem .75rem 1rem; position: relative; color: inherit;
   text-decoration: none; }
-a.row::after { content: ""; position: absolute; top: 50%; right: 1.125rem;
+.row::after { content: ""; position: absolute; top: 50%; right: 1.125rem;
   width: .5rem; height: .5rem; margin-top: -.3rem; border: solid var(--blue);
   border-width: 2px 2px 0 0; transform: rotate(45deg); }
 .when-opened { display: none; }
@@ -106,6 +105,9 @@ a.row::after { content: ""; position: absolute; top: 50%; right: 1.125rem;
 .choice { border: 1px solid var(--line); border-radius: 8px; margin: .75rem 0;
   padding: .75rem 1rem 0; }
 .item:target > h3 { font-size: 1.75rem; line-height: 1.25; }
+/* A finished story is only shown while it is opened. This rule does without :has(), so
+   that every browser can open one. */
+.done > :not(:target), .done::after { display: none; }
 /* A browser that doesn't know :has() skips these rules and shows the whole page. */
 body:has(.item:target) > h1 { font-size: 1rem; }
 body:has(.item:target) > :not(h1, section:has(:target)) { display: none; }
@@ -115,10 +117,12 @@ section:has(> .item:target) > :not(:target) { display: none; }
 # A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
 FIRST_SENTENCE = re.compile(r""".*?[.!?]["')\]]*(?=\s+[^\sa-z])""", re.DOTALL)
 
-# A reload would close what someone is reading.
+# A reload would close what someone is reading. What is open in a hidden story has no
+# rectangles on the screen, so it doesn't count.
 SCRIPT = """
 setInterval(() => {
-  if (!document.querySelector("details[open]")) location.reload();
+  const opened = [...document.querySelectorAll("details[open]")];
+  if (!opened.some((step) => step.getClientRects().length)) location.reload();
 }, 30000);
 """
 
@@ -266,7 +270,8 @@ def render(status: Status, now: datetime) -> str:
         _summarize(status, waiting_count, len(blocked) + len(status.drift)),
         _section(
             "What we are building and why",
-            "Your goals, the efforts that work toward them, and all their stories.",
+            "Your goals, the efforts that work toward them, and all their stories. "
+            "Tap a story to open it.",
             _show_work(status.approved_work),
         ),
         _section(
@@ -290,11 +295,7 @@ def render(status: Status, now: datetime) -> str:
             _show_running(status),
         ),
         _show_changes(status),
-        _section(
-            "Done",
-            "The newest finished stories, with their steps.",
-            [_show_done(story) for story in status.done],
-        ),
+        _show_done(status.done),
         _show_examples(status.examples),
         _show_costs(
             "Cost by workstream",
@@ -324,26 +325,22 @@ def render(status: Status, now: datetime) -> str:
 
 def _link_stories(status: Status) -> None:
     """Give each story on the map one entry to open, and that entry what it adds."""
-    # A queued story with a mismatch has no other entry. A finished story opens under
-    # "Done" or not at all.
-    mismatches = [flag for flag in status.drift if flag["state"] in CURRENT_STATES]
     listed = status.stopped_jobs + status.running + status.queued + status.done
     entries: dict[int, dict[str, Any]] = {}
-    for entry in listed + mismatches:
+    # Only a queued story with a mismatch has no other entry, so mismatches come last.
+    for entry in listed + status.drift:
         entries.setdefault(entry["story_id"], entry)
     work = status.approved_work
     efforts = {entry["id"]: entry["name"] for entry in work if entry["kind"] == "epic"}
     for story in [entry for entry in work if entry["kind"] == "story"]:
-        opened = entries.get(story["id"])
-        story["has_entry"] = opened is not None
-        if opened:
-            opened["approved"] = story
-            opened["effort"] = efforts.get(story["parent_id"])
-            opened["other_mismatches"] = [
-                flag["detail"]
-                for flag in status.drift
-                if flag["story_id"] == story["id"] and flag is not opened
-            ]
+        opened = entries[story["id"]]
+        opened["approved"] = story
+        opened["effort"] = efforts.get(story["parent_id"])
+        opened["other_mismatches"] = [
+            flag["detail"]
+            for flag in status.drift
+            if flag["story_id"] == story["id"] and flag is not opened
+        ]
 
 
 def _show_top(entry: dict[str, Any], has_question: bool) -> str:
@@ -526,7 +523,7 @@ def _show_stories(stories: Rows) -> str:
 
 
 def _show_row(story: dict[str, Any]) -> str:
-    """Show a story on the map, as a link if it has an entry to open."""
+    """Show a story on the map, as a link to its entry."""
     is_urgent = story["state"] in ("waiting_on_owner", "blocked")
     content = (
         f'<div class="soft">{_show_label("Story")}'
@@ -534,8 +531,6 @@ def _show_row(story: dict[str, Any]) -> str:
         f"</div><div><b>{escape(_find_outcome(story['body']))}</b></div>"
         f'<div class="soft">{escape(story["name"])}</div>'
     )
-    if not story["has_entry"]:
-        return f'<div class="row">{content}</div>'
     return f'<a class="row" href="#story-{story["id"]}">{content}</a>'
 
 
@@ -809,12 +804,17 @@ def _show_changes(status: Status) -> str:
     )
 
 
-def _show_done(story: dict[str, Any]) -> str:
+def _show_done(stories: Rows) -> str:
+    """Show the finished stories. The class hides each one until it is opened."""
+    shown = "".join(_show_finished(story) for story in stories)
+    return f'<section class="done"><h2>Done</h2>{shown}</section>'
+
+
+def _show_finished(story: dict[str, Any]) -> str:
     return _show_entry(
         story,
         f"{_name_ending(story)} {_show_time(story['happened_at'])}",
         ORDER_WHEN_FINISHED,
-        change=_show_change(story),
         pull_request=_show_link(story["pull_request"]),
     )
 
@@ -867,19 +867,17 @@ def _show_entry(
     note: str,
     order: tuple[str, ...],
     question: str = "",
-    change: str = "",
     pull_request: str = "",
 ) -> str:
     """Show an entry of a story, with its parts in this order.
 
-    The question, change and pull request are markup that home shows too.
+    The question and pull request are markup.
     """
     is_stuck = entry["state"] == "blocked"
     parts = {
         "question": _show_part(
             "Why it is stuck" if is_stuck else "What needs your answer", question
         ),
-        "change": _show_part("Before and after", change),
         "steps": _show_part("Steps", _show_path(entry)),
         "pull_request": _show_part("Pull request", pull_request),
     }
@@ -889,10 +887,8 @@ def _show_entry(
         return _item(entry["name"], note, shown, "Story")
     story = entry["approved"]
     parts |= _show_breakdown(story["body"])
-    if not change:
-        parts["change"] = _show_hidden_part(
-            "Before and after", _show_change(story["body"])
-        )
+    change = _show_change(story["body"])
+    parts["change"] = _show_hidden_part("Before and after", change)
     content = (
         _show_top(entry, has_question=question != "")
         + "".join(parts.get(name, "") for name in order)

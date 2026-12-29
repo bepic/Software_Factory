@@ -55,6 +55,7 @@ Factory status Written TIME
 2 waiting on you 5 blocked 1 running 1 queued
 What we are building and why
 Your goals, the efforts that work toward them, and all their stories.
+Tap a story to open it.
 Goal Harbor Why harbor matters.
 Effort Sums & <i>totals</i> Why sums & <i>totals</i> matters.
 6 stories in this effort
@@ -102,12 +103,6 @@ Story Saddle · by the lead, since TIME STEPS
 Story Anchor · queued STEPS
 Changed so far
 What has happened in the factory, newest first.
-Done
-The newest finished stories, with their steps.
-Story Teapot · ended without merging TIME
-Before Sums are done by hand After Sums are done for me STEPS
-Story Opener · merged TIME
-Before Sums are done by hand After Sums are done for me. I only read them. STEPS
 Cost by workstream
 What everything has cost so far.
 Tokens Claude plan (est.) In progress None 0 $0.30 $0.30
@@ -120,8 +115,7 @@ What each kind of work has cost.
 Tokens Claude plan (est.) In progress Building 0 $0.30 $0.30
 """
 STEPS_SHOWN = re.compile(
-    r"Check against decisions: .*? Record what changed: "
-    r"(still to come|not reached|done Attempt 1: .*? Because No cost recorded)"
+    r"Check against decisions: .*? Record what changed: still to come"
 )
 
 
@@ -236,9 +230,12 @@ def find_back_id(page, entry_id):
     return read_id(back[0])
 
 
-def shorten(text):
-    """Leave out what differs from run to run, and what other tests cover."""
-    text = re.sub(r"(, newest first\.) .* (Done The newest )", r"\1 \2", text)
+def shorten(page):
+    """Return what home shows, without what differs or what other tests cover."""
+    text = page.read_shown()
+    for element in page.elements:
+        if element.tag == "li" and find_part(page, element) == "Changed so far":
+            text = text.replace(f"{element.read_text()} ", "", 1)
     text = STEPS_SHOWN.sub("STEPS", re.sub(TIME, "TIME", text))
     return re.sub(r"\b([jp])\d+\b", r"\1N", text)
 
@@ -258,20 +255,21 @@ def test_every_story_on_the_map_leads_to_its_own_entry(busy_factory):
     assert len(entry_ids) == len(BOLD_LINES)
 
 
-def test_a_story_that_left_the_done_list_has_no_link(factory):
-    """An old story links to an entry that is not on the page, or leaves the map."""
+@pytest.mark.parametrize("is_old_browser", [False, True], ids=["new", "old"])
+def test_a_story_opens_however_old_it_is(factory, is_old_browser):
+    """The oldest stories have no link, or a browser hides what the link leads to."""
     names = [f"Story {letter}" for letter in "ABCDEFGHIJKLMNOPQ"]
     for name in names:
         add(factory, "story", name)
         end_story(factory)
 
-    page = load_page(factory)
-    for name in names[2:]:
-        find_entry_id(page, name)
-    for name in names[:2]:
-        row = find_row(page, name)
-        assert not list_links(row)
-        assert promise(name) in row.read_text()
+    page = load_page(factory, is_old_browser)
+    assert len({find_entry_id(page, name) for name in names}) == len(names)
+    for name in (names[0], names[-1]):
+        entry_id = find_entry_id(page, name)
+        shown = page.read_shown(entry_id, within=page.find(entry_id))
+        for part in (f"Story {name} · ended", promise(name), "Attempt 1: Sent back"):
+            assert part in shown
 
 
 @pytest.mark.parametrize("name", BOLD_LINES)
@@ -334,7 +332,7 @@ def test_the_whole_page_is_shown_when_no_story_is_opened(busy_factory):
     """A word is changed or missing, or going back leaves something hidden."""
     page = load_page(busy_factory)
 
-    assert shorten(page.read_shown()) == " ".join(WHOLE_PAGE.split())
+    assert shorten(page) == " ".join(WHOLE_PAGE.split())
     back_id = find_back_id(page, find_entry_id(page, "Kettle"))
     assert page.read_shown(back_id) == page.read_shown()
 
