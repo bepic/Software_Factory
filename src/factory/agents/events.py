@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from factory.in_short import REQUIREMENT
 from factory.story_parts import STORY_PARTS
 
 TARGET_KEPT = 200
@@ -35,6 +36,7 @@ VERDICT_SCHEMA = _object(
         "verdict": {"type": "string", "enum": ["passed", "failed", "ask_owner"]},
         "reason": _TEXT,
         "problems": _TEXTS,
+        "in_short": _TEXT | {"description": REQUIREMENT},
     }
 )
 _BODY = {

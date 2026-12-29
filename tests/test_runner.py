@@ -281,6 +281,25 @@ def test_an_unusable_answer_gets_one_retry_then_blocks(story, bad):
     assert story.list_stages()[-1] == ("architecture_record", 0, "passed")
 
 
+def test_a_refused_answer_is_quoted_without_its_sentence(story):
+    """The reason of a refusal hands an agent's sentence to later agents."""
+    answer = {"verdict": "maybe", "reason": "x", "problems": [], "in_short": "Hello."}
+    bad = {"say": [{"answer": answer}]}
+    story.run(architecture_check=[bad, bad])
+
+    assert "maybe" in story.last_verdict()["reason"]
+    assert "Hello." not in story.last_verdict()["reason"]
+    assert "Hello." not in str(story.list_runs())
+
+
+def test_a_sentence_that_the_ledger_cannot_store_is_dropped(story):
+    """Half of a character in a sentence stops the runner."""
+    answer = {"verdict": "passed", "reason": "x", "problems": [], "in_short": "\ud83d"}
+    story.run(architecture_check=[{"say": [{"answer": answer}]}])
+
+    assert story.list_stages()[-1] == ("architecture_record", 0, "passed")
+
+
 def test_nothing_is_built_on_failing_tests(story):
     test = story.repository / "tests/test_existing.py"
     test.write_text("def test_existing():\n    assert False\n")

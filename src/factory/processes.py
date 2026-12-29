@@ -15,6 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any
 
+from factory.in_short import find_usable_sentence
 from factory.ledger import ToolCall, Usage
 
 OUTPUT_KEPT = 4000
@@ -58,6 +59,8 @@ class Answer:
     verdict: str
     reason: str
     problems: list[str]
+    # One sentence for the owner. None if the agent gave none that can be shown.
+    in_short: str | None
 
 
 @dataclass(frozen=True)
@@ -202,6 +205,11 @@ def stop_leftover_agent(process_file: Path) -> None:
 
 
 def parse_verdict(value: Any) -> Answer:
+    in_short = None
+    if isinstance(value, dict):
+        in_short = find_usable_sentence(value.get("in_short"))
+        # Left out below, because a refusal quotes the answer where agents can read it.
+        value = {name: value[name] for name in value if name != "in_short"}
     if not isinstance(value, dict) or value.keys() != {"verdict", "reason", "problems"}:
         raise UnusableAnswer(f"Unknown answer: {value}")
     problems = value["problems"]
@@ -213,7 +221,7 @@ def parse_verdict(value: Any) -> Answer:
         or not all(isinstance(problem, str) for problem in problems)
     ):
         raise UnusableAnswer(f"Unknown answer: {value}")
-    return Answer(**value)
+    return Answer(**value, in_short=in_short)
 
 
 def parse_usage(value: Any) -> Usage:

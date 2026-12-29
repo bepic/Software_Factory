@@ -9,6 +9,7 @@ from typing import Any
 
 import psycopg
 
+from factory.factory_sentences import find_factory_sentence
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.story_parts import find_unusable_parts
 
@@ -70,6 +71,7 @@ ul { padding-left: 1.2rem; margin: .5rem 0; }
   padding: 1rem 0; }
 :target .path > li { border-top: 1px solid var(--line); }
 summary { cursor: pointer; list-style-position: outside; }
+.line { font-weight: 400; }
 .attempt { background: var(--box); border-radius: 6px; font-weight: 400;
   margin: .5rem 0; padding: .75rem; white-space: pre-wrap; }
 /* The long line starts at the goal's card. A short one leads to each effort. */
@@ -658,6 +660,7 @@ def _show_path(story: dict[str, Any]) -> str:
         + _show_step(
             f'{STEP_NAMES[stage]}: <span class="soft">{state}</span>',
             [attempt for attempt in story["attempts"] if attempt["stage"] == stage],
+            is_done=state == "done",
         )
         + "</li>"
         for stage, state in zip(STEP_NAMES, _list_step_states(story), strict=True)
@@ -665,22 +668,52 @@ def _show_path(story: dict[str, Any]) -> str:
     return f'<ol class="path">{steps}</ol>'
 
 
-def _show_step(title: str, attempts: Rows) -> str:
+def _show_step(title: str, attempts: Rows, is_done: bool) -> str:
     """Show a step, which can be opened if it has attempts. The title is markup."""
     if not attempts:
         return f'<div class="step">{title}</div>'
+    newest = len(attempts)
     shown = "".join(
-        _show_attempt(number, attempt) for number, attempt in enumerate(attempts, 1)
+        _show_attempt(number, attempt, is_newest=number == newest)
+        for number, attempt in enumerate(attempts, 1)
     )
-    return f'<details><summary class="step">{title}</summary>{shown}</details>'
+    line = escape(_describe_newest_attempt(attempts, is_done))
+    return (
+        f'<details><summary class="step">{title} '
+        f'<span class="when-opened line">{line}</span></summary>{shown}</details>'
+    )
 
 
-def _show_attempt(number: int, attempt: dict[str, Any]) -> str:
+def _describe_newest_attempt(attempts: Rows, is_done: bool) -> str:
+    """Say in one line how the newest attempt at a step ended."""
+    newest, number = attempts[-1], len(attempts)
+    sentence = (
+        _quote_agent(newest)
+        if newest["in_short"]
+        else f"Factory: {find_factory_sentence(newest)}"
+    )
+    if is_done and number == 1 and newest["result"] == "passed":
+        return sentence
+    answer = f" {ANSWERS[newest['answer']]}." if newest["answer"] else ""
+    return f"{ENDINGS[newest['result']]} on attempt {number}.{answer} {sentence}"
+
+
+def _quote_agent(attempt: dict[str, Any]) -> str:
+    return f"{_tidy(attempt['agent'])}: {attempt['in_short']}"
+
+
+def _show_attempt(number: int, attempt: dict[str, Any], is_newest: bool) -> str:
     facts = [f"fix round {attempt['fix_round']}"] if attempt["fix_round"] else []
     facts.append(_show_duration(attempt["duration"]))
+    # The closed step already shows the sentence of the newest attempt.
+    sentence = (
+        f'<p class="when-opened">{escape(_quote_agent(attempt))}</p>'
+        if attempt["in_short"] and not is_newest
+        else ""
+    )
     return (
         f'<div class="attempt"><b>Attempt {number}: {ENDINGS[attempt["result"]]}</b> '
-        f'<span class="soft">· {" · ".join(facts)}</span>'
+        f'<span class="soft">· {" · ".join(facts)}</span>{sentence}'
         f"<p>{escape(attempt['reason'])}</p>"
         f"{_show_problems(attempt['problems'])}{_show_explanation(attempt)}"
         f'{_show_answer(attempt)}<div class="soft">{_show_spent(attempt)}</div></div>'
