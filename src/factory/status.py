@@ -203,6 +203,7 @@ where state.finished order by event.happened_at desc
 ATTEMPTS = f"""
 select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     coalesce(verdict.evidence -> 'problems', '[]') as problems,
+    coalesce(verdict.evidence -> 'notes', '[]') as notes,
     verdict.evidence ? 'asked_about_size' as asked_about_size,
     verdict.evidence ->> 'in_short' as in_short,
     verdict.explanation, agent.name as agent,

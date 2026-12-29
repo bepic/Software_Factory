@@ -30,6 +30,7 @@ def check_architecture(step: Step) -> Result:
         "passed",
         answer.reason,
         in_short=answer.in_short,
+        notes=answer.problems,
         commit_sha=step.start_commit,
         next_job=NextJob("test_writing", 0),
     )
@@ -60,6 +61,7 @@ def write_tests(step: Step) -> Result:
         },
         explanation=work.answer.reason,
         in_short=work.answer.in_short,
+        notes=work.answer.problems,
         commit_sha=commit,
         next_job=NextJob("building", 0),
     )
@@ -96,6 +98,7 @@ def build(step: Step) -> Result:
             evidence=evidence | {"asked_about_size": True},
             explanation=work.answer.reason,
             in_short=work.answer.in_short,
+            notes=work.answer.problems,
             commit_sha=commit,
             stage_if_approved="reviewing",
         )
@@ -105,6 +108,7 @@ def build(step: Step) -> Result:
         evidence=evidence,
         explanation=work.answer.reason,
         in_short=work.answer.in_short,
+        notes=work.answer.problems,
         commit_sha=commit,
         next_job=NextJob("reviewing", step.fix_round),
     )
@@ -132,6 +136,7 @@ def review(step: Step) -> Result:
         "passed",
         answer.reason,
         in_short=answer.in_short,
+        notes=answer.problems,
         commit_sha=step.start_commit,
         next_job=NextJob("demo", step.fix_round),
     )
@@ -205,6 +210,7 @@ def record_architecture(step: Step) -> Result:
         "passed",
         answer.reason,
         in_short=answer.in_short,
+        notes=answer.problems,
         commit_sha=step.start_commit,
     )
 

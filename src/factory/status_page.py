@@ -566,7 +566,7 @@ def _show_job(job: dict[str, Any]) -> str:
         f"since {_show_time(job['recorded_at'])}",
         ORDER_AT_DEMO if is_at_demo else ORDER_WHEN_STOPPED,
         question=f"<p>{escape(job['reason'][:1500])}</p>"
-        + _show_problems(problems)
+        + _show_list(problems)
         + _show_other_mismatches(job)
         + (_show_demo_change(job) if is_at_demo else "")
         + _show_link(evidence.get("pull_request"))
@@ -587,8 +587,8 @@ def _show_change(source: dict[str, Any]) -> str:
     return _show_fields({"before": source["before"], "after": source["after"]})
 
 
-def _show_problems(problems: list[str]) -> str:
-    rows = "".join(f"<li>{escape(problem)}</li>" for problem in problems)
+def _show_list(texts: list[str]) -> str:
+    rows = "".join(f"<li>{escape(text)}</li>" for text in texts)
     return f"<ul>{rows}</ul>" if rows else ""
 
 
@@ -684,8 +684,18 @@ def _show_step(title: str, attempts: Rows, is_done: bool) -> str:
     line = escape(_describe_newest_attempt(attempts, is_done))
     return (
         f'<details><summary class="step">{title} '
-        f'<span class="when-opened line">{line}</span></summary>{shown}</details>'
+        f'<span class="when-opened line">{line}</span>'
+        f"{_count_notes(attempts)}</summary>{shown}</details>"
     )
+
+
+def _count_notes(attempts: Rows) -> str:
+    """Say how many notes all attempts at a step have, if there are any."""
+    count = sum(len(attempt["notes"]) for attempt in attempts)
+    if not count:
+        return ""
+    noun = "note" if count == 1 else "notes"
+    return f' <span class="when-opened soft">{count} {noun} inside</span>'
 
 
 def _describe_newest_attempt(attempts: Rows, is_done: bool) -> str:
@@ -719,8 +729,9 @@ def _show_attempt(number: int, attempt: dict[str, Any], is_newest: bool) -> str:
         f'<div class="attempt"><b>Attempt {number}: {ENDINGS[attempt["result"]]}</b> '
         f'<span class="soft">· {" · ".join(facts)}</span>{sentence}'
         f"<p>{escape(attempt['reason'])}</p>"
-        f"{_show_problems(attempt['problems'])}{_show_explanation(attempt)}"
-        f'{_show_answer(attempt)}<div class="soft">{_show_spent(attempt)}</div></div>'
+        f"{_show_list(attempt['problems'])}{_show_explanation(attempt)}"
+        f"{_show_notes(attempt)}{_show_answer(attempt)}"
+        f'<div class="soft">{_show_spent(attempt)}</div></div>'
     )
 
 
@@ -729,6 +740,15 @@ def _show_explanation(attempt: dict[str, Any]) -> str:
         return ""
     author = _tidy(attempt["agent"]).lower()
     return f"<p><b>The {author}'s explanation:</b> {escape(attempt['explanation'])}</p>"
+
+
+def _show_notes(attempt: dict[str, Any]) -> str:
+    if not attempt["notes"]:
+        return ""
+    author = _tidy(attempt["agent"]).lower()
+    return f"<p><b>What the {author} also noted, for you to read:</b></p>" + _show_list(
+        attempt["notes"]
+    )
 
 
 def _show_spent(spender: dict[str, Any]) -> str:
