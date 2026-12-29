@@ -32,7 +32,6 @@ from factory.ledger import Draft
 
 TITLE = "What we are building and why"
 STEP_NUMBER = re.compile(r"\b(\d+)\s*(?:/|of|out of)\s*7\b")
-DONE_STORIES_SHOWN = 15
 
 
 @dataclass(frozen=True)
@@ -275,7 +274,7 @@ def test_long_texts_and_special_characters_are_shown_in_full(factory):
 
 
 def test_every_finished_story_is_shown_however_old(factory, effort_id):
-    """The map stops at the newest 15 stories, or the list under Done grows too."""
+    """The map or the file stops at the newest 15 stories, or has the oldest first."""
     names = [f"Story {letter}" for letter in "ABCDEFGHIJKLMNOPQ"]
     for name in names:
         body = OLD_BODY | {"after": f"Result {name[-1]}"}
@@ -285,8 +284,7 @@ def test_every_finished_story_is_shown_however_old(factory, effort_id):
     text = read_part(factory).text
     assert re.findall(r"Story [A-Z]\b", text) == names
     done = read_part(factory, "Done").text
-    shown = [name for name in names if re.search(rf"{name}\b", done)]
-    assert shown == names[-DONE_STORIES_SHOWN:]
+    assert re.findall(r"(Story [A-Z]) · ended", done) == names[::-1]
 
 
 def test_only_the_outcome_is_bold_between_the_state_and_the_name(factory, effort_id):

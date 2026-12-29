@@ -20,7 +20,7 @@ import styled_page
 from shown_page import ShownPage
 from styled_page import StyledPage
 from test_open_step import claim, find_openers, list_child_elements
-from test_story_opens_from_the_map import find_entry_id
+from test_story_opens_from_the_map import find_entry_id, find_part
 from test_story_path import STEPS, add_story, move_to
 
 from factory import ledger
@@ -155,13 +155,21 @@ def find_summary(page, entry_id, stage):
 
 
 def read_line(factory, stage, name="Add numbers"):
-    """Return what a closed step shows only while its story is opened."""
+    """Return what a closed step shows below its name and state.
+
+    Home shows only the name and state, and nothing at all of a finished story.
+    """
     page = ShownPage(load_source(factory))
     entry_id = find_entry_id(page, name)
     summary = find_summary(page, entry_id, stage)
     at_home = page.read_shown(within=summary)
-    assert re.fullmatch(rf"{STEPS[stage]}: [a-z0-9, ]+", at_home), at_home
     opened = page.read_shown(entry_id, within=summary)
+    if find_part(page, page.find(entry_id)) == "Done":
+        assert not at_home, f"Home shows a step of a finished story: {at_home}"
+        found = re.match(rf"{STEPS[stage]}: (done|stopped|not reached)\b", opened)
+        assert found, opened
+        return opened.removeprefix(found[0]).strip()
+    assert re.fullmatch(rf"{STEPS[stage]}: [a-z0-9, ]+", at_home), at_home
     assert opened.startswith(at_home), opened
     return opened.removeprefix(at_home).strip()
 
