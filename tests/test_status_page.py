@@ -208,19 +208,6 @@ def test_a_first_sentence_is_not_cut_at_an_abbreviation():
     assert _find_outcome({"after": after}) == "Each step, e.g. the build, has a row."
 
 
-def test_a_mismatch_does_not_link_a_story_that_left_the_done_list(story, monkeypatch):
-    """A finished story that is no longer under Done opens its entry under Blocked."""
-    monkeypatch.setattr("factory.status.DONE_SHOWN", 0)
-    story.run()
-    [state] = ledger.list_story_states(story.runner)
-    assert state["finished"]
-    mismatch = {"story_id": state["story_id"], "detail": "The commit is gone"}
-    ledger.record_drift(story.runner, [mismatch])
-
-    assert "The commit is gone" in read_section(story, "Blocked", "Running")
-    assert 'href="#' not in story.config.status_page.read_text()
-
-
 def test_costs_separate_progress_from_waste(owner, person_id, factory):
     workstream_id = ledger.register_entity(owner, "workstream", "Product")
     body = {"criteria": ["Adds"], "demoable": False, "before": "No", "after": "Yes"}

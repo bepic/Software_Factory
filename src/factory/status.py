@@ -9,7 +9,6 @@ import psycopg
 from factory.ledger import read_rows
 
 CHANGES_SHOWN = 40
-DONE_SHOWN = 15
 
 Rows = list[dict[str, Any]]
 
@@ -43,7 +42,7 @@ def read_status(connection: psycopg.Connection) -> Status:
         running = read_rows(connection, RUNNING)
         queued = read_rows(connection, QUEUED)
         drift = read_rows(connection, DRIFT)
-        done = read_rows(connection, DONE, [DONE_SHOWN])
+        done = read_rows(connection, DONE)
         _add_attempts(connection, stopped_jobs + running + queued + drift + done)
         return Status(
             viewed_at=viewed_at,
@@ -187,7 +186,6 @@ where flag.resolved_at is null order by flag.id
 DONE = """
 select state.story_id, state.name, state.stage, state.state, state.fix_round,
     state.merged, event.happened_at,
-    version.body ->> 'before' as before, version.body ->> 'after' as after,
     (select evidence ->> 'pull_request' from factory.verdict
      join factory.job on job.id = verdict.job_id
      where job.story_id = state.story_id and evidence ? 'pull_request'
@@ -195,10 +193,7 @@ select state.story_id, state.name, state.stage, state.state, state.fix_round,
 from factory.story_state state
 join lateral (select happened_at from factory.job_event
               where job_id = state.job_id order by id desc limit 1) event on true
-join lateral (select body from factory.entity_version
-              where entity_id = state.story_id
-              order by number desc limit 1) version on true
-where state.finished order by event.happened_at desc limit %s
+where state.finished order by event.happened_at desc
 """
 
 # An attempt is a job the runner recorded a result for. The owner's answer is a
