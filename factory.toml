@@ -11,7 +11,8 @@ agent_user = "agent"
 status_page = "/page/index.html"
 status_address = "http://127.0.0.1:8300"
 max_changed_lines = 300
-uncounted_files = ["uv.lock"]
+# Tests are most of a good change, so they say little about how large it is.
+uncounted_files = ["uv.lock", "tests/*"]
 
 [commands]
 install = ["uv", "sync", "--quiet"]
