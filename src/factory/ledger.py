@@ -10,6 +10,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from factory.notes import clean_notes
 from factory.story_parts import remove_owner_parts
 
 
@@ -71,6 +72,8 @@ class Result:
     explanation: str | None = None
     # The agent's sentence for the owner, if its own judgment decided the result.
     in_short: str | None = None
+    # What the agent listed about accepted work. The owner reads it, later agents don't.
+    notes: list[str] = field(default_factory=list)
     commit_sha: str | None = None
     next_job: NextJob | None = None
     stage_if_approved: str | None = None
@@ -183,6 +186,7 @@ def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, A
     for verdict in context["verdicts"]:
         # An agent's kind words about its own work must not sway a later agent.
         verdict["evidence"].pop("in_short", None)
+        verdict["evidence"].pop("notes", None)
     return context
 
 
@@ -242,7 +246,8 @@ def record_result(
 ) -> int | None:
     """Close a claimed job and return the id of the next one, if there is one."""
     next_job = result.next_job
-    sentence = {"in_short": result.in_short} if result.in_short else {}
+    for_owner = {"in_short": result.in_short, "notes": clean_notes(result.notes)}
+    given = {name: value for name, value in for_owner.items() if value}
     return _call(
         connection,
         "record_result",
@@ -250,7 +255,7 @@ def record_result(
         run_id=run_id,
         result=result.result,
         reason=result.reason,
-        evidence=Jsonb(result.evidence | sentence),
+        evidence=Jsonb(result.evidence | given),
         explanation=result.explanation,
         commit_sha=result.commit_sha,
         next_stage=next_job.stage if next_job else None,
