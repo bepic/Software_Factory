@@ -137,6 +137,19 @@ def decide(
     )
 
 
+def is_waiting_about_size(connection: psycopg.Connection, item: str) -> bool:
+    """Tell whether an item is a question about size that has no answer yet."""
+    rows = read_rows(
+        connection,
+        "select job.id from factory.job "
+        "join factory.verdict on verdict.job_id = job.id "
+        "where 'j' || job.id = %s and job.state = 'waiting_on_owner' "
+        "and verdict.evidence ? 'asked_about_size'",
+        [item],
+    )
+    return rows != []
+
+
 def add_example_outcome(
     connection: psycopg.Connection, epic_id: int, person_id: int, outcome: str
 ) -> int:

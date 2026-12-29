@@ -17,6 +17,7 @@ from factory.reports import (
     explain_bad_first_failure,
     list_broken,
 )
+from factory.size_answer import find_requested_change, tell_lead, tell_reviewer
 from factory.step import CannotContinue, Step, ask_owner, block, send_back
 from factory.workspace import contains_commit
 
@@ -65,7 +66,7 @@ def write_tests(step: Step) -> Result:
 
 
 def build(step: Step) -> Result:
-    work = ask_agent(step, "lead")
+    work = ask_agent(step, "lead", **tell_lead(step.context["verdicts"]))
     if work.answer.verdict != "passed":
         return ask_owner(step, work.answer)
     if not work.changes:
@@ -110,8 +111,12 @@ def build(step: Step) -> Result:
 
 
 def review(step: Step) -> Result:
+    verdicts = step.context["verdicts"]
+    is_handed_over = step.find_evidence("change_handed_over")
+    if find_requested_change(verdicts) is not None and not is_handed_over:
+        return _hand_change_to_lead(step)
     diff = step.workspace.diff(step.config.base_ref)
-    answer = ask_agent(step, "reviewer", diff=diff).answer
+    answer = ask_agent(step, "reviewer", diff=diff, **tell_reviewer(verdicts)).answer
     if answer.verdict == "ask_owner":
         return ask_owner(step, answer)
     if answer.verdict == "failed":
@@ -220,6 +225,18 @@ def answer_rejected_run(step: Step, reason: str) -> Result:
     if step.stage in ("test_writing", "building"):
         return send_back(step, step.stage, reason, [], step.start_commit)
     return block(step, reason)
+
+
+def _hand_change_to_lead(step: Step) -> Result:
+    # The ledger sends every approved size to the review, so the way back starts here.
+    # The owner's own request is not a failed check, so it uses no fix round.
+    return Result(
+        "failed",
+        "The owner's change goes to the lead before the review",
+        evidence={"change_handed_over": True},
+        commit_sha=step.start_commit,
+        next_job=NextJob("building", 0),
+    )
 
 
 def _run_github(step: Step, command: list[str]) -> CommandResult:

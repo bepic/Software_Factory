@@ -18,6 +18,7 @@ from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
 from factory.planning import hold_conversation
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
+from factory.size_answer import CHANGE_OPENING
 from factory.status_page import write_status_page
 from factory.step import CannotContinue
 
@@ -64,6 +65,9 @@ def read_arguments() -> argparse.Namespace:
         command.add_argument("item", help="such as p12, j7 or e3")
         command.add_argument("reason", nargs="?" if name == "approve" else None)
         command.set_defaults(approved=name == "approve")
+    change = add("change", request_change, "ask for a change to a large story")
+    change.add_argument("item", help="a question about size, such as j7")
+    change.add_argument("note", help="what the lead should change")
     show = add("show", show_example, "read a hidden example and its test")
     show.add_argument("item", help="such as e3")
     example = add("add-example", add_example, "add a hidden example to an epic")
@@ -132,6 +136,23 @@ def decide(arguments: argparse.Namespace) -> None:
         )
         write_status_page(owner, config.status_page)
     print("Approved" if arguments.approved else "Declined", arguments.item)
+
+
+def request_change(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    item, note = arguments.item, arguments.note
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        if not ledger.is_waiting_about_size(owner, item):
+            sys.exit(
+                "Only a waiting question about size takes a change. "
+                f"Use approve or decline for {item}."
+            )
+        if not note.strip():
+            sys.exit("Say what to change.")
+        person_id = ledger.find_only_person(owner)
+        ledger.decide(owner, item, person_id, True, CHANGE_OPENING + note)
+        write_status_page(owner, config.status_page)
+    print(f"Change requested for {item}. The lead makes it before the review.")
 
 
 def add_example(arguments: argparse.Namespace) -> None:

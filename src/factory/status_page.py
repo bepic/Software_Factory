@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 
 from factory.factory_sentences import find_factory_sentence
+from factory.size_answer import find_change
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.story_parts import find_unusable_parts
 
@@ -223,6 +224,12 @@ ENDINGS = {
 }
 
 ANSWERS = {"passed": "You approved", "failed": "You declined"}
+ASKED_FOR_CHANGE = "You asked for a change"
+
+ABOUT_CHANGE = (
+    "Keeps it as one story. The lead makes your change before the review. "
+    "A note with an approval is only a remark."
+)
 
 KINDS_OF_COST = {
     "subscription_usd": "Claude plan (est.)",
@@ -558,6 +565,7 @@ def _show_job(job: dict[str, Any]) -> str:
     declined = (
         "sends it back to the lead" if job["stage_if_declined"] else "ends the story"
     )
+    item = f"j{job['job_id']}"
     return _show_entry(
         job,
         f"since {_show_time(job['recorded_at'])}",
@@ -567,7 +575,8 @@ def _show_job(job: dict[str, Any]) -> str:
         + _show_other_mismatches(job)
         + (_show_demo_change(job) if is_at_demo else "")
         + _show_link(evidence.get("pull_request"))
-        + _show_commands(f"j{job['job_id']}", f"Declining {declined}."),
+        + _show_commands(item, f"Declining {declined}.")
+        + (_show_change_command(item) if "asked_about_size" in evidence else ""),
     )
 
 
@@ -694,7 +703,7 @@ def _describe_newest_attempt(attempts: Rows, is_done: bool) -> str:
     )
     if is_done and number == 1 and newest["result"] == "passed":
         return sentence
-    answer = f" {ANSWERS[newest['answer']]}." if newest["answer"] else ""
+    answer = f" {_read_answer(newest)[0]}." if newest["answer"] else ""
     return f"{ENDINGS[newest['result']]} on attempt {number}.{answer} {sentence}"
 
 
@@ -740,8 +749,17 @@ def _show_spent(spender: dict[str, Any]) -> str:
 def _show_answer(attempt: dict[str, Any]) -> str:
     if not attempt["answer"]:
         return ""
-    answer = ANSWERS[attempt["answer"]]
-    return f"<p><b>{answer}:</b> {escape(attempt['answer_reason'])}</p>"
+    answer, words = _read_answer(attempt)
+    return f"<p><b>{answer}:</b> {escape(words)}</p>"
+
+
+def _read_answer(attempt: dict[str, Any]) -> tuple[str, str]:
+    """Return what the owner decided about an attempt, and their words."""
+    answer, reason = attempt["answer"], attempt["answer_reason"]
+    change = find_change(answer, reason) if attempt["asked_about_size"] else None
+    if change is not None:
+        return ASKED_FOR_CHANGE, change
+    return ANSWERS[answer], reason
 
 
 def _list_step_states(story: dict[str, Any]) -> list[str]:
@@ -980,6 +998,13 @@ def _show_commands(item: str, note: str = "") -> str:
         f"<p><code>factory approve {item}</code> "
         f'<code>factory decline {item} "reason"</code> '
         f'<span class="soft">{note}</span></p>'
+    )
+
+
+def _show_change_command(item: str) -> str:
+    return (
+        f'<p><code>factory change {item} "what to change"</code> '
+        f'<span class="soft">{ABOUT_CHANGE}</span></p>'
     )
 
 
