@@ -73,7 +73,8 @@ A change keeps a large story as one, and the lead makes it before the review. A
 note with `approve` is only a remark.
 
 The status page is at <http://127.0.0.1:8300>, on your computer only. It is written
-again after every step.
+again after every step. At the top, it shows how full your Claude allowance was at
+the newest report.
 
 If `./factory run` is killed, run it again and it carries on. The interrupted work
 of the test writer and the lead is kept. At a Claude limit, the factory stops, and
