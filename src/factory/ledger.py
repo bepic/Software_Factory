@@ -47,6 +47,15 @@ class Usage:
 
 
 @dataclass(frozen=True)
+class ClaudeLimit:
+    """What Claude said about a limit that it refused to work past."""
+
+    kind: str | None
+    # In seconds since 1970.
+    resets_at: float | None
+
+
+@dataclass(frozen=True)
 class ToolCall:
     """One use of a tool during a run."""
 
@@ -307,11 +316,52 @@ def requeue_interrupted_jobs(
     return _call(connection, "requeue_interrupted_jobs", claimed_by=claimed_by)
 
 
-def count_interruptions(job_id: str) -> str:
-    """Return the query that counts how often a job went back into the queue."""
+def wait_for_limit(
+    connection: psycopg.Connection, run_id: int, reason: str, limit: ClaudeLimit
+) -> None:
+    """Record a Claude limit, and put the step that it stopped back in the queue."""
+    _call(
+        connection,
+        "wait_for_limit",
+        run_id=run_id,
+        failure_reason=reason,
+        **asdict(limit),
+    )
+
+
+def find_wait(connection: psycopg.Connection) -> dict[str, Any] | None:
+    """Return the Claude limit that the factory waits for now, if there is one."""
+    rows = read_rows(
+        connection,
+        "select * from (select * from factory.limit_wait order by id desc limit 1) "
+        "wait where next_try_at > now() "
+        # A start by hand can show that Claude works again before that time.
+        "and not exists (select from factory.run where run.id > wait.run_id "
+        "and billing = 'subscription' and outcome = 'succeeded')",
+    )
+    return rows[0] if rows else None
+
+
+def _list_requeuings(job_id: str) -> str:
+    """Return the query for each time that a claimed job went back into the queue."""
     return (
-        f"(select count(*) from factory.job_event where job_id = {job_id} "
-        "and from_state = 'claimed' and to_state = 'queued')"
+        f"select from factory.job_event where job_id = {job_id} "
+        "and from_state = 'claimed' and to_state = 'queued'"
+    )
+
+
+def count_interruptions(job_id: str) -> str:
+    """Return the query that counts how often a job was interrupted.
+
+    A Claude limit that stopped an agent before it used any tokens doesn't count.
+    """
+    return (
+        f"((select count(*) from ({_list_requeuings(job_id)}) requeuing) - "
+        "(select count(*) from factory.limit_wait "
+        "join factory.run limited on limited.id = limit_wait.run_id "
+        f"where limited.job_id = {job_id} and coalesce(input_tokens, 0) "
+        "+ coalesce(output_tokens, 0) + coalesce(cache_read_tokens, 0) "
+        "+ coalesce(cache_write_tokens, 0) = 0))"
     )
 
 
@@ -319,7 +369,8 @@ def read_interruptions(connection: psycopg.Connection, job_id: int) -> Interrupt
     [row] = read_rows(
         connection,
         f"select {count_interruptions('job.id')} as count, coalesce(("
-        "select outcome = 'succeeded' or failure_reason = %s from factory.run "
+        "select outcome = 'succeeded' or failure_reason = %s or exists ("
+        "select from factory.limit_wait where run_id = run.id) from factory.run "
         "where job_id = job.id order by id desc limit 1), false) as may_keep_files "
         "from factory.job where id = %s",
         [RUN_WAS_INTERRUPTED, job_id],
@@ -335,7 +386,7 @@ def find_work(connection: psycopg.Connection, claimed_by: str) -> dict[str, Any]
         "join factory.entity story on story.id = job.story_id "
         "where (job.state = 'claimed' and job.claimed_by = %s) "
         "or (job.state = 'queued' and ("
-        f"{count_interruptions('job.id')} > 0 or not exists ("
+        f"exists ({_list_requeuings('job.id')}) or not exists ("
         "select from factory.drift_flag flag "
         "where flag.story_id = job.story_id and flag.resolved_at is null))) "
         "order by job.id limit 1",
@@ -408,9 +459,9 @@ def list_story_states(connection: psycopg.Connection) -> list[dict[str, Any]]:
         "(select commit_sha from factory.job where job.story_id = state.story_id "
         " and commit_sha is not null order by id desc limit 1) as commit_sha, "
         "state.stage in ('merging', 'architecture_record') as merging, "
-        # A queued job has only been claimed before if it was interrupted.
+        # A queued job has only been claimed before if it was put back.
         "state.state = 'claimed' or (state.state = 'queued' and "
-        f"{count_interruptions('state.job_id')} > 0) as in_progress "
+        f"exists ({_list_requeuings('state.job_id')})) as in_progress "
         "from factory.story_state state order by state.story_id",
     )
 

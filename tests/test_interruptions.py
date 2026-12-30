@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from project import WRITE_CODE
 
@@ -41,6 +43,31 @@ def test_a_link_in_place_of_a_locked_folder_is_undone(workspace):
 
     assert workspace.bring_back_unfinished() == []
     assert (workspace.path / "data/plan.txt").read_text() == "inside\n"
+
+
+def stop_at_limit():
+    limit = {"kind": "five_hour", "resets_at": time.time() + 3600}
+    return {"say": [{"limit": limit}], "exit": 1}
+
+
+def test_a_commit_before_a_limit_without_tokens_is_no_mismatch(story):
+    """The step counts as never started, so the agent's own commit holds it back."""
+    commit = "git add --all && git -c user.name=a -c user.email=a@b commit -qm mine"
+    story.run(building=[WRITE_CODE | {"shell": commit} | stop_at_limit(), {}])
+    run_until_idle(story.runner, story.config)
+
+    assert story.read("select detail from factory.drift_flag") == []
+    assert story.list_stages()[-1] == ("architecture_record", 0, "passed")
+
+
+def test_the_wait_is_over_once_claude_works_again(story):
+    """After a successful start by hand, new work still waits for the old reset."""
+    story.run(architecture_check=[stop_at_limit()])
+    assert ledger.find_wait(story.owner) is not None
+
+    run_until_idle(story.runner, story.config)
+
+    assert ledger.find_wait(story.owner) is None
 
 
 def test_a_build_that_failed_its_checks_is_not_kept(story, monkeypatch):

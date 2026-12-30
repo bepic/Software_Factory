@@ -9,6 +9,7 @@ from typing import Any
 
 import psycopg
 
+from factory.claude_limit import describe_wait
 from factory.factory_sentences import find_factory_sentence
 from factory.interruptions import describe_interruptions, describe_missing_cost
 from factory.size_answer import find_change
@@ -52,6 +53,8 @@ section::after { content: ""; display: block; height: 2rem; }
 .summary .urgent, .summary .urgent b, .stories .urgent { color: var(--blue); }
 .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   padding: .75rem 1rem; margin: .75rem 0; }
+/* Moves up to the counts, which it belongs to. */
+.wait { margin: -2rem 0 2.75rem; }
 .urgent > .item { border-color: var(--blue); }
 .item p { margin: .35rem 0; } dl { margin: .35rem 0; }
 dt { color: var(--soft); font-size: .875rem; } dd { margin: 0 0 .35rem; }
@@ -269,6 +272,7 @@ def render(status: Status, now: datetime) -> str:
     )
     sections = [
         _summarize(status, waiting_count, len(blocked) + len(status.drift)),
+        _show_wait(status.wait) if status.wait else "",
         _section(
             "What we are building and why",
             "Your goals, the efforts that work toward them, and all their stories. "
@@ -319,7 +323,7 @@ def render(status: Status, now: datetime) -> str:
         f"<title>({waiting_count}) Factory status</title><style>{STYLE}</style>"
         f"<script>{SCRIPT}</script></head>"
         f"<body><h1>Factory status</h1>"
-        f'<div class="soft">Written {_show_time(now)}</div>'
+        f'<div class="soft">Written {show_time(now)}</div>'
         f"{''.join(sections)}</body></html>\n"
     )
 
@@ -379,6 +383,16 @@ def _summarize(status: Status, waiting: int, blocked: int) -> str:
         for name, count, urgent in counts
     )
     return f'<div class="summary">{shown}</div>'
+
+
+def _show_wait(wait: dict[str, Any]) -> str:
+    """Say why nothing happens during a Claude limit, and when it goes on."""
+    moment = show_time(wait["next_try_at"])
+    if wait["resets_at"]:
+        line = f"It resets {moment}. Then the work goes on by itself."
+    else:
+        line = f"Claude gave no reset time. The next try is after {moment}."
+    return f'<div class="item wait"><b>{describe_wait(wait)}</b><div>{line}</div></div>'
 
 
 def _section(title: str, line: str, items: list[str], is_urgent: bool = False) -> str:
@@ -564,7 +578,7 @@ def _show_job(job: dict[str, Any]) -> str:
     item = f"j{job['job_id']}"
     return _show_entry(
         job,
-        f"since {_show_time(job['recorded_at'])}",
+        f"since {show_time(job['recorded_at'])}",
         ORDER_AT_DEMO if is_at_demo else ORDER_WHEN_STOPPED,
         question=f"<p>{escape(job['reason'][:1500])}</p>"
         + _show_list(problems)
@@ -601,7 +615,7 @@ def _show_proposal(proposal: dict[str, Any]) -> str:
     is_explained = _explains_itself(proposal["body"])
     return _item(
         f"{'Change' if replaced else 'New'} {proposal['kind']}: {proposal['name']}",
-        f"from {proposal['author']}, {_show_time(proposal['proposed_at'])}",
+        f"from {proposal['author']}, {show_time(proposal['proposed_at'])}",
         (body + reason if is_explained else reason + body)
         + (f"<p>It replaces:</p>{_show_body(replaced)}" if replaced else "")
         + _show_commands(f"p{proposal['id']}"),
@@ -649,7 +663,7 @@ def _show_example(example: dict[str, Any]) -> str:
 
 
 def _show_drift(flag: dict[str, Any]) -> str:
-    note = f"doesn't match git, found {_show_time(flag['found_at'])}"
+    note = f"doesn't match git, found {show_time(flag['found_at'])}"
     detail = f"<p>{escape(flag['detail'])}</p>"
     # A branch that belongs to no story has no path.
     if not flag["name"]:
@@ -803,21 +817,21 @@ def _show_running(status: Status) -> list[str]:
     items = []
     for job in status.running:
         agent = f"by the {_tidy(job['agent']).lower()}, " if job["agent"] else ""
-        note = f"{agent}since {_show_time(job['claimed_at'])}"
+        note = f"{agent}since {show_time(job['claimed_at'])}"
         if job["interruptions"]:
             note += ", continued after an interruption"
         items.append(_show_entry(job, note, ORDER_UNDER_WAY))
     items += [_show_entry(job, "queued", ORDER_UNDER_WAY) for job in status.queued]
-    if items and not status.runner_is_on:
+    if items and not status.runner_is_on and not status.wait:
         reminder = "<p>The runner is off. Start it with <code>factory run</code></p>"
         items.insert(0, reminder)
     return items
 
 
 def _show_changes(status: Status) -> str:
-    since = f"since {_show_time(status.viewed_at)}" if status.viewed_at else "so far"
+    since = f"since {show_time(status.viewed_at)}" if status.viewed_at else "so far"
     rows = "".join(
-        f"<li><span class='soft'>{_show_time(change['at'])}</span> "
+        f"<li><span class='soft'>{show_time(change['at'])}</span> "
         f"{escape(change['subject'])}: {escape(change['what'][:300])}</li>"
         for change in status.changes
     )
@@ -842,7 +856,7 @@ def _show_done(stories: Rows) -> str:
 def _show_finished(story: dict[str, Any]) -> str:
     return _show_entry(
         story,
-        f"{_name_ending(story)} {_show_time(story['happened_at'])}",
+        f"{_name_ending(story)} {show_time(story['happened_at'])}",
         ORDER_WHEN_FINISHED,
         pull_request=_show_link(story["pull_request"]),
     )
@@ -1042,7 +1056,7 @@ def _show_link(address: str | None) -> str:
     )
 
 
-def _show_time(moment: datetime) -> str:
+def show_time(moment: datetime) -> str:
     return moment.astimezone().strftime("%a %b %-d, %H:%M")
 
 
