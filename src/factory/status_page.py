@@ -12,6 +12,13 @@ import psycopg
 from factory.claude_limit import describe_wait
 from factory.factory_sentences import find_factory_sentence
 from factory.interruptions import describe_interruptions, describe_missing_cost
+from factory.plan_left import (
+    count_percentage_left,
+    describe_clock,
+    describe_day,
+    describe_pace,
+    describe_stories_left,
+)
 from factory.size_answer import find_change
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.story_parts import find_unusable_parts
@@ -21,10 +28,10 @@ STYLE = """
 :root { color-scheme: light dark; --ground: light-dark(#f4f6f8, #12181f);
   --card: light-dark(#ffffff, #1b232c); --text: light-dark(#16202b, #e8edf2);
   --soft: light-dark(#4c5967, #a9b5c1); --line: light-dark(#d5dbe1, #34404c);
-  --blue: light-dark(#1d4ed8, #8fb2ff); --pale: light-dark(#e0e9ff, #22345c);
-  --box: light-dark(#e7ebef, #29333e);
+  --blue: light-dark(#1d4ed8, #8fb2ff); --box: light-dark(#e7ebef, #29333e);
   --green: light-dark(#17683a, #7ddc9c); --pale-green: light-dark(#dff5e6, #173a26);
-  --yellow: light-dark(#4a3600, #ffd75e); --pale-yellow: light-dark(#ffe08a, #4a3a0b); }
+  --yellow: light-dark(#4a3600, #ffd75e); --pale-yellow: light-dark(#ffe08a, #4a3a0b);
+  --low: light-dark(#b98900, #ffd75e); }
 body { font: 1rem/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 560px;
   margin: 0 auto; padding: 1.5rem 1rem; background: var(--ground); color: var(--text);
   overflow-wrap: anywhere; }
@@ -46,18 +53,11 @@ section::after { content: ""; display: block; height: 2rem; }
 @media (min-height: 30rem) { h2 { position: sticky; top: 0; z-index: 1; } }
 /* Keeps what a link leads to below a section heading of two lines. */
 :target { scroll-margin-top: 7rem; }
-.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: .375rem; margin: 1rem 0 2.75rem; }
-.summary span { background: var(--card); border: 1px solid var(--line);
-  border-radius: 8px; padding: .5rem .375rem; color: var(--soft); font-size: .875rem;
-  line-height: 1.25; text-align: center; }
-.summary b { display: block; color: var(--text); font-size: 1.25rem; }
-.summary .urgent { background: var(--pale); border-color: var(--blue); }
-.summary .urgent, .summary .urgent b, .stories .urgent { color: var(--blue); }
+.sentence { font-size: 1.25rem; margin: 1rem 0; }
+.item + section, .sentence + section { margin-top: 2rem; }
+.stories .urgent { color: var(--blue); }
 .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   padding: .75rem 1rem; margin: .75rem 0; }
-/* These move up to the counts, which they belong to. */
-.wait, .allowance { margin: -2rem 0 2.75rem; }
 .result { font-size: 1.25rem; font-weight: 600; }
 .mark { display: inline-block; border-radius: 6px; padding: 0 .6rem; font-weight: 700; }
 .good { background: var(--pale-green); color: var(--green); }
@@ -71,6 +71,13 @@ section::after { content: ""; display: block; height: 2rem; }
 .told { scroll-margin-top: 22rem; }
 .health .path li { display: flex; justify-content: space-between; gap: 1rem;
   padding: .2rem 0; }
+.plan h4 { margin-top: 1rem; }
+.left { display: flex; align-items: center; gap: .75rem; font-weight: 600; }
+.battery { flex: 1; height: 1.25rem; padding: 2px; border: 2px solid var(--green);
+  border-radius: 6px; }
+.battery > div { height: 100%; border-radius: 2px; background: var(--green); }
+.battery.low { border-color: var(--low); }
+.battery.low > div { background: var(--low); }
 h2:target { scroll-margin-top: 0; }
 .urgent > .item { border-color: var(--blue); }
 .item p { margin: .35rem 0; } dl { margin: .35rem 0; }
@@ -140,14 +147,22 @@ section:has(> .item:target) > :not(:target) { display: none; }
 # A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
 FIRST_SENTENCE = re.compile(r""".*?[.!?]["')\]]*(?=\s+[^\sa-z])""", re.DOTALL)
 
+REFILLED = "Refilled since the last report. No new number yet."
+
 # A reload would close what someone is reading. What is open in a hidden story has no
 # rectangles on the screen, so it doesn't count.
 SCRIPT = """
+const hideOldNumbers = () => {
+  for (const part of document.querySelectorAll("[data-refills-at]"))
+    if (Date.now() >= part.dataset.refillsAt * 1000) part.textContent = "REFILLED";
+};
+addEventListener("DOMContentLoaded", hideOldNumbers);
 setInterval(() => {
+  hideOldNumbers();
   const opened = [...document.querySelectorAll("details[open]")];
   if (!opened.some((step) => step.getClientRects().length)) location.reload();
 }, 30000);
-"""
+""".replace("REFILLED", REFILLED)
 
 # How many of the stories that finished last the card "Factory health" covers.
 STORIES_IN_HEALTH = 5
@@ -179,7 +194,12 @@ CHOICE_LABELS = {
 NOTHING_UNSURE = "Nothing the planner knows of"
 NO_CHOICES = "No choices to make"
 
-ALLOWANCE_NAMES = {"five_hour": "5 hours", "seven_day": "Week"}
+PLAN_NAMES = {"five_hour": "Next few hours", "seven_day": "This week"}
+# A bar with less than this percentage left is yellow.
+LOW_PERCENTAGE = 20
+ABOUT_COPILOT = (
+    "Copilot: the page can show what was charged, not how much of that plan is left."
+)
 
 # The order of the parts in an opened story. What the owner needs first comes first.
 ORDER_UNDER_WAY = ("steps", "explanation", "change", "choices", "worked_when")
@@ -298,10 +318,10 @@ def render(status: Status, now: datetime) -> str:
     )
     blocked_count = len(blocked) + len(status.drift)
     sections = [
-        _show_health(status.done, blocked_count) if status.done else "",
         _summarize(status, waiting_count, blocked_count),
-        _show_wait(status.wait) if status.wait else "",
-        _show_allowance(status.allowance, now) if status.allowance else "",
+        _show_wait(status.wait, bool(status.queued)) if status.wait else "",
+        _show_health(status.done, blocked_count) if status.done else "",
+        _show_plan(status, now) if status.allowance_reports else "",
         _section(
             "What we are building and why",
             "Your goals, the efforts that work toward them, and all their stories. "
@@ -315,6 +335,7 @@ def render(status: Status, now: datetime) -> str:
             + [_show_proposal(proposal) for proposal in status.proposals]
             + [_show_example(example) for example in status.examples_to_confirm],
             is_urgent=True,
+            heading_id="waiting",
         ),
         _section(
             "Blocked",
@@ -407,7 +428,7 @@ def _show_health(done: Rows, blocked: int) -> str:
     troubled = [story for story in stories if _find_troubles(story)]
     is_healthy = len(troubled) <= 1 and not blocked
     result = f"{GOOD_MARK} Healthy" if is_healthy else f"{TROUBLE_MARK} Needs a look"
-    things = "1 thing is" if blocked == 1 else f"{blocked} things are"
+    things = _count_things(blocked)
     link = f'<p><a href="#blocked">{things} blocked now.</a></p>' if blocked else ""
     told = "".join(
         _show_told(story, stories[number:], is_first=story in troubled[-1:])
@@ -439,6 +460,10 @@ def _list_broken_stages(story: dict[str, Any]) -> list[str]:
 
 def _count_noun(stories: int) -> str:
     return f"{stories} {'story' if stories == 1 else 'stories'}"
+
+
+def _count_things(things: int) -> str:
+    return "1 thing is" if things == 1 else f"{things} things are"
 
 
 def _show_boxes(stories: Rows) -> str:
@@ -526,43 +551,76 @@ def _show_broken_steps(stories: Rows) -> str:
 
 
 def _summarize(status: Status, waiting: int, blocked: int) -> str:
-    counts = [
-        ("waiting on you", waiting, waiting > 0),
-        ("blocked", blocked, blocked > 0),
-        ("running", len(status.running), False),
-        ("queued", len(status.queued), False),
-    ]
-    shown = "".join(
-        f'<span class="{"urgent" if urgent else ""}"><b>{count}</b> {name}</span>'
-        for name, count, urgent in counts
-    )
-    return f'<div class="summary">{shown}</div>'
+    """Say what runs and what needs the owner, with links to what does."""
+    running, queued = len(status.running), len(status.queued)
+    parts = [f"{_count_active(running)} running." if running else "Nothing is running."]
+    if queued:
+        parts.append(f"{_count_active(queued)} queued.")
+    if waiting:
+        questions = "1 question waits" if waiting == 1 else f"{waiting} questions wait"
+        parts.append(f'<a href="#waiting">{questions} for you.</a>')
+    else:
+        parts.append("Nothing waits for you.")
+    if blocked:
+        parts.append(f'<a href="#blocked">{_count_things(blocked)} blocked.</a>')
+    return f'<p class="sentence">{" ".join(parts)}</p>'
 
 
-def _show_wait(wait: dict[str, Any]) -> str:
+def _count_active(stories: int) -> str:
+    return f"{_count_noun(stories)} {'is' if stories == 1 else 'are'}"
+
+
+def _show_wait(wait: dict[str, Any], has_queued: bool) -> str:
     """Say why nothing happens during a Claude limit, and when it goes on."""
     moment = show_time(wait["next_try_at"])
     if wait["resets_at"]:
-        line = f"It resets {moment}. Then the work goes on by itself."
+        line, then = f"It resets {moment}.", "Then the work goes on by itself."
     else:
-        line = f"Claude gave no reset time. The next try is after {moment}."
-    return f'<div class="item wait"><b>{describe_wait(wait)}</b><div>{line}</div></div>'
+        line, then = "Claude gave no reset time.", f"The next try is after {moment}."
+    if not has_queued:
+        then = "No story is queued, so nothing starts by itself."
+    return (
+        f'<div class="item"><b>{describe_wait(wait)}</b><div>{line} {then}</div></div>'
+    )
 
 
-def _show_allowance(report: dict[str, Any], now: datetime) -> str:
-    """Show how full the Claude allowance was when Claude last reported it."""
-    lines = [f"Claude allowance, reported {show_time(report['reported_at'])}"]
-    for kind, name in ALLOWANCE_NAMES.items():
-        used, resets_at = report[f"{kind}_used"], report[f"{kind}_resets_at"]
-        if used is None:
-            continue
-        moment = show_time(resets_at)
-        if resets_at <= now:
-            lines.append(f"{name}: reset {moment}, no newer report yet")
-        else:
-            lines.append(f"{name}: {round(used * 100)}% used, resets {moment}")
-    shown = "".join(f"<div>{line}</div>" for line in lines)
-    return f'<div class="soft allowance">{shown}</div>'
+def _show_plan(status: Status, now: datetime) -> str:
+    """Show what was left of the Claude plan when Claude last reported it."""
+    report = status.allowance_reports[-1]
+    parts = "".join(
+        f"<h4>{name}</h4>{_show_plan_part(kind, status, now)}"
+        for kind, name in PLAN_NAMES.items()
+        if report[f"{kind}_used"] is not None
+    )
+    reported_at = report["reported_at"].astimezone()
+    day, clock = reported_at.strftime("%a %b %-d"), describe_clock(reported_at)
+    return (
+        f'<div class="item plan"><h3>Claude plan left</h3>{parts}'
+        f'<p class="soft">Reported {day} at {clock}.</p>'
+        f'<p class="soft">{ABOUT_COPILOT}</p></div>'
+    )
+
+
+def _show_plan_part(kind: str, status: Status, now: datetime) -> str:
+    """Show how much is left until the next refill, and if that is enough."""
+    report = status.allowance_reports[-1]
+    refill = report[f"{kind}_resets_at"]
+    if refill <= now:
+        return f"<div>{REFILLED}</div>"
+    left = count_percentage_left(report[f"{kind}_used"])
+    lines = [f"Refills {describe_day(refill, now)} at {describe_clock(refill)}."]
+    if left:
+        lines.append(describe_pace(kind, report, now))
+    if left and kind == "seven_day":
+        lines.append(describe_stories_left(status.allowance_reports, status.done, left))
+    # The page's script replaces all of this once the refill time has passed.
+    return (
+        f'<div data-refills-at="{refill.timestamp()}"><div class="left">'
+        f'<div class="battery{" low" if left < LOW_PERCENTAGE else ""}">'
+        f'<div style="width: {left}%"></div></div>'
+        f"<div>{f'{left}% left' if left else 'Used up'}</div></div>"
+        f"{''.join(map(_show_line, lines))}</div>"
+    )
 
 
 def _section(
