@@ -104,7 +104,7 @@ def _describe_limit(refusal: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass
 class ClaudeStream:
-    """Follows Claude Code's events, passing on usage and tool calls."""
+    """Follows Claude Code's events, passing on what the runner records."""
 
     # A resumed session reports totals that include its earlier turns.
     is_resumed: bool = False
@@ -164,6 +164,9 @@ class ClaudeStream:
                 )
 
     def _read_limit(self, limit: dict[str, Any]) -> None:
+        if "unifiedWindows" in limit:
+            # Passed on as it is, because the runner leaves out what is odd.
+            write_event("allowance", limit["unifiedWindows"])
         self.refusal = limit if limit["status"] == "rejected" else None
         if limit["status"] != "allowed":
             used = limit.get("utilization")

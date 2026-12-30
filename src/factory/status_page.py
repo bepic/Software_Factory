@@ -53,8 +53,8 @@ section::after { content: ""; display: block; height: 2rem; }
 .summary .urgent, .summary .urgent b, .stories .urgent { color: var(--blue); }
 .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   padding: .75rem 1rem; margin: .75rem 0; }
-/* Moves up to the counts, which it belongs to. */
-.wait { margin: -2rem 0 2.75rem; }
+/* These move up to the counts, which they belong to. */
+.wait, .allowance { margin: -2rem 0 2.75rem; }
 .urgent > .item { border-color: var(--blue); }
 .item p { margin: .35rem 0; } dl { margin: .35rem 0; }
 dt { color: var(--soft); font-size: .875rem; } dd { margin: 0 0 .35rem; }
@@ -154,6 +154,8 @@ CHOICE_LABELS = {
 
 NOTHING_UNSURE = "Nothing the planner knows of"
 NO_CHOICES = "No choices to make"
+
+ALLOWANCE_NAMES = {"five_hour": "5 hours", "seven_day": "Week"}
 
 # The order of the parts in an opened story. What the owner needs first comes first.
 ORDER_UNDER_WAY = ("steps", "explanation", "change", "choices", "worked_when")
@@ -273,6 +275,7 @@ def render(status: Status, now: datetime) -> str:
     sections = [
         _summarize(status, waiting_count, len(blocked) + len(status.drift)),
         _show_wait(status.wait) if status.wait else "",
+        _show_allowance(status.allowance, now) if status.allowance else "",
         _section(
             "What we are building and why",
             "Your goals, the efforts that work toward them, and all their stories. "
@@ -393,6 +396,22 @@ def _show_wait(wait: dict[str, Any]) -> str:
     else:
         line = f"Claude gave no reset time. The next try is after {moment}."
     return f'<div class="item wait"><b>{describe_wait(wait)}</b><div>{line}</div></div>'
+
+
+def _show_allowance(report: dict[str, Any], now: datetime) -> str:
+    """Show how full the Claude allowance was when Claude last reported it."""
+    lines = [f"Claude allowance, reported {show_time(report['reported_at'])}"]
+    for kind, name in ALLOWANCE_NAMES.items():
+        used, resets_at = report[f"{kind}_used"], report[f"{kind}_resets_at"]
+        if used is None:
+            continue
+        moment = show_time(resets_at)
+        if resets_at <= now:
+            lines.append(f"{name}: reset {moment}, no newer report yet")
+        else:
+            lines.append(f"{name}: {round(used * 100)}% used, resets {moment}")
+    shown = "".join(f"<div>{line}</div>" for line in lines)
+    return f'<div class="soft allowance">{shown}</div>'
 
 
 def _section(title: str, line: str, items: list[str], is_urgent: bool = False) -> str:

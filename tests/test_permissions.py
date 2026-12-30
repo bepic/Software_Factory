@@ -25,6 +25,7 @@ ALLOWED = {
         "claim_job",
         "finish_run",
         "job_context",
+        "record_allowance",
         "record_drift",
         "record_example_result",
         "record_result",
@@ -101,6 +102,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0004_status.sql",
         "0005_explanation.sql",
         "0006_limit_wait.sql",
+        "0007_allowance.sql",
     ]
     assert second == []
 

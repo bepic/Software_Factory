@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -53,6 +54,17 @@ class ClaudeLimit:
     kind: str | None
     # In seconds since 1970.
     resets_at: float | None
+
+
+@dataclass(frozen=True)
+class AllowanceReport:
+    """How full Claude said the allowance is. None means that it left that part out."""
+
+    # The used amounts are shares: 0.07 means 7%.
+    five_hour_used: float | None
+    five_hour_resets_at: datetime | None
+    seven_day_used: float | None
+    seven_day_resets_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -246,6 +258,12 @@ def record_tool_call(
     _call(connection, "record_tool_call", run_id=run_id, **asdict(call))
 
 
+def record_allowance(
+    connection: psycopg.Connection, run_id: int, report: AllowanceReport
+) -> None:
+    _call(connection, "record_allowance", run_id=run_id, **asdict(report))
+
+
 def finish_run(
     connection: psycopg.Connection,
     run_id: int,
@@ -338,6 +356,14 @@ def find_wait(connection: psycopg.Connection) -> dict[str, Any] | None:
         # A start by hand can show that Claude works again before that time.
         "and not exists (select from factory.run where run.id > wait.run_id "
         "and billing = 'subscription' and outcome = 'succeeded')",
+    )
+    return rows[0] if rows else None
+
+
+def find_newest_allowance(connection: psycopg.Connection) -> dict[str, Any] | None:
+    """Return the newest report of how full the Claude allowance is, if there is one."""
+    rows = read_rows(
+        connection, "select * from factory.allowance order by id desc limit 1"
     )
     return rows[0] if rows else None
 

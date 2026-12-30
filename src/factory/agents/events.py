@@ -64,7 +64,7 @@ PLAN_SCHEMA = _object(
 )
 
 
-def write_event(name: str, value: dict[str, Any]) -> None:
+def write_event(name: str, value: Any) -> None:
     print(json.dumps({name: value}), flush=True)
 
 

@@ -123,10 +123,11 @@ def describe_command(
 
 
 def listen(connection: psycopg.Connection, run_id: int) -> Listener:
-    """Store a run's usage and tool calls as they happen."""
+    """Store a run's usage, tool calls and allowance reports as they happen."""
     return Listener(
         on_usage=partial(ledger.record_usage, connection, run_id),
         on_tool_call=partial(ledger.record_tool_call, connection, run_id),
+        on_allowance=partial(ledger.record_allowance, connection, run_id),
     )
 
 

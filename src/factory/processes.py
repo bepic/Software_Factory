@@ -15,9 +15,10 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any
 
+from factory.claude_allowance import read_allowance
 from factory.clock import AwakeClock
 from factory.in_short import find_usable_sentence
-from factory.ledger import ClaudeLimit, ToolCall, Usage
+from factory.ledger import AllowanceReport, ClaudeLimit, ToolCall, Usage
 
 OUTPUT_KEPT = 4000
 SECONDS_TO_EXIT = 10
@@ -78,10 +79,11 @@ class Answer:
 
 @dataclass(frozen=True)
 class Listener:
-    """Where an agent's usage and tool calls go while it runs."""
+    """Where an agent's usage, tool calls and allowance reports go while it runs."""
 
     on_usage: Callable[[Usage], None]
     on_tool_call: Callable[[ToolCall], None]
+    on_allowance: Callable[[AllowanceReport], None]
 
 
 @dataclass(frozen=True)
@@ -156,8 +158,9 @@ def run_agent[Reply](
     """Run an agent and return its answer.
 
     The agent reads its task as JSON from standard input. It writes one JSON
-    object per line: any number of {"usage": {...}} with its totals so far and
-    {"tool_call": {...}} for each finished call, then one {"answer": {...}}, or
+    object per line: any number of {"usage": {...}} with its totals so far,
+    {"tool_call": {...}} for each finished call and {"allowance": {...}} with how
+    full Claude says the allowance is, then one {"answer": {...}}, or
     {"limit": {...}} if a Claude limit left it without an answer.
     """
     with tempfile.TemporaryFile() as task_file, tempfile.TemporaryFile() as errors:
@@ -279,6 +282,8 @@ def _read_answer[Reply](
                 return _parse_limit(limit)
             case {"tool_call": call, **others} if not others:
                 listener.on_tool_call(_parse_tool_call(call))
+            case {"allowance": windows, **others} if not others:
+                _pass_on_allowance(windows, listener)
             case {"usage": value, **others} if not others:
                 usage = parse_usage(value)
                 listener.on_usage(usage)
@@ -286,6 +291,12 @@ def _read_answer[Reply](
             case _:
                 raise UnusableAnswer(f"Unknown event: {line[:200]!r}")
     return None
+
+
+def _pass_on_allowance(windows: Any, listener: Listener) -> None:
+    report = read_allowance(windows)
+    if report is not None:
+        listener.on_allowance(report)
 
 
 def _parse_limit(value: Any) -> ClaudeLimit:
