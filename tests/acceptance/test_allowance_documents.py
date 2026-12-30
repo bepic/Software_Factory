@@ -1,6 +1,19 @@
 """The documents say that the factory keeps and shows the allowance."""
 
+import re
+
 from test_interruption_documents import ROOT
+
+
+def test_the_design_says_how_the_plan_is_estimated():
+    """The owner can't look up how the pace or the number of stories is worked out."""
+    design = " ".join((ROOT / "docs/v1.md").read_text().lower().split())
+    found = re.search(r"\bpace\b", design)
+    assert found, "The design doesn't mention the pace"
+    # From the first mention to the end of that section.
+    text = design[found.start() :].split(" ## ", 1)[0]
+    for word in ("report", "stories", "planning", "chats"):
+        assert word in text, f"{word!r} is missing"
 
 
 def test_the_design_has_the_approved_row():

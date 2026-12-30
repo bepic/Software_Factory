@@ -1,4 +1,4 @@
-"""The page starts with whether the factory ran well, and with what broke.
+"""The top of the page says whether the factory ran well, and what broke.
 
 health_card.py says how these tests read the card. finished_stories.py takes stories to
 their end. That tapping works in a real browser is checked at the demo.
@@ -62,14 +62,15 @@ def list_names(page):
     return [re.search(r"Story \w+", box.label)[0] for box in list_boxes(page)]
 
 
-def test_the_card_comes_first_once_a_story_has_finished(factory):
-    """The card is empty before a story has finished, or stands below the counts."""
+def test_the_card_follows_the_sentence_once_a_story_has_finished(factory):
+    """The card is empty before a story has finished, or stands somewhere else."""
     add_story(factory, "Kettle")
     assert TITLE not in load_page(factory).read_shown()
 
     pass_until(factory)
     shown = load_page(factory).read_shown()
-    start = rf"Factory status Written {TIME} {TITLE} ✓ Healthy .*{FOLD}.* 0 waiting on"
+    sentence = r"Nothing is running\. Nothing waits for you\."
+    start = rf"Factory status Written {TIME} {sentence} {TITLE} ✓ Healthy .*{FOLD}"
     assert re.match(start, shown), shown[:500]
 
 
@@ -171,7 +172,7 @@ def test_everything_blocked_counts_and_the_link_leads_there(factory):
 
     page = load_page(factory)
     assert "! Needs a look 2 of your last 2 stories" in read_card(page)
-    assert "2 blocked" in page.read_shown()
+    assert "Nothing waits for you. 2 things are blocked. " in page.read_shown()
     links = [e for e in find_card(page).list_elements() if e.tag == "a"]
     links = [link for link in links if "blocked now" in link.read_text()]
     assert len(links) == 1, "What is blocked is no link"

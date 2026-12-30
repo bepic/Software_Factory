@@ -169,7 +169,8 @@ def test_the_part_comes_first_and_is_open(factory, effort_id):
         "Done",
     ]
     above = page.read_text().split(TITLE)[0]
-    assert re.search(r"0 waiting on you 0 blocked 0 running 1 queued", above)
+    sentence = "Nothing is running. 1 story is queued. Nothing waits for you."
+    assert sentence in above
     assert "Kettle" in part.text
     assert not part.tags & {"details", "dialog", "template"}
 

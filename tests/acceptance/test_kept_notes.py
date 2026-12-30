@@ -172,7 +172,8 @@ def test_home_shows_notes_only_in_the_step(story):
     assert notes in page.read_shown(within=step)
     assert home.count("Cents are cut off") == 1
     assert not re.search(COUNT, home)
-    assert "1 waiting on you 0 blocked 0 running 0 queued" in home
+    sentence = "Nothing is running. 1 question waits for you."
+    assert f"{sentence} What we are building and why" in home
 
     opened = page.read_shown(entry_id)
     assert opened.count("Cents are cut off") == 1
