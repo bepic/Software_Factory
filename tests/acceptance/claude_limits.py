@@ -74,8 +74,11 @@ def tell_limit(**fields):
 
 
 def stop_at_limit(uses_tokens=True, **fields):
-    """Return what an agent does that ends without an answer because of a limit."""
-    limit = tell_limit(**({"status": "rejected"} | fields))
+    """Return what an agent does that ends without an answer because of a limit.
+
+    The message tells how full the allowance is only if a test gives unifiedWindows.
+    """
+    limit = tell_limit(**({"status": "rejected", "unifiedWindows": None} | fields))
     return {"say": [*([TOKENS] if uses_tokens else []), limit, NO_ANSWER], "exit": 1}
 
 
