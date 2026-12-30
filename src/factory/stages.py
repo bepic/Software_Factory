@@ -21,6 +21,8 @@ from factory.size_answer import find_requested_change, tell_lead, tell_reviewer
 from factory.step import CannotContinue, Step, ask_owner, block, send_back
 from factory.workspace import contains_commit
 
+GITHUB_FAILED_TOO = "GitHub's checks failed too. This is what they said:"
+
 
 def check_architecture(step: Step) -> Result:
     answer = ask_agent(step, "architect").answer
@@ -119,16 +121,21 @@ def review(step: Step) -> Result:
     is_handed_over = step.find_evidence("change_handed_over")
     if find_requested_change(verdicts) is not None and not is_handed_over:
         return _hand_change_to_lead(step)
+    # Opened first, so that GitHub tests the commit while the reviewer reads it. The
+    # next step opens it again, and blocks the story if that fails too.
+    opened = _open_pull_request(step)
     diff = step.workspace.diff(step.config.base_ref)
     answer = ask_agent(step, "reviewer", diff=diff, **tell_reviewer(verdicts)).answer
     if answer.verdict == "ask_owner":
         return ask_owner(step, answer)
     if answer.verdict == "failed":
+        # Without a pull request, GitHub has nothing to test.
+        found_by_github = _list_github_failures(step) if opened.exit_code == 0 else []
         return send_back(
             step,
             "building",
             answer.reason,
-            answer.problems,
+            answer.problems + found_by_github,
             step.start_commit,
             answer.in_short,
         )
@@ -143,11 +150,10 @@ def review(step: Step) -> Result:
 
 
 def prepare_demo(step: Step) -> Result:
-    commands = step.config.commands
-    opened = _run_github(step, commands.open_pull_request)
+    opened = _open_pull_request(step)
     if opened.exit_code != 0:
         raise CannotContinue(f"Opening the pull request failed: {opened.output}")
-    checked = _run_github(step, commands.check_pull_request)
+    checked = _check_pull_request(step)
     if checked.exit_code == CHECKS_FAILED:
         return send_back(
             step,
@@ -243,6 +249,25 @@ def _hand_change_to_lead(step: Step) -> Result:
         commit_sha=step.start_commit,
         next_job=NextJob("building", 0),
     )
+
+
+def _open_pull_request(step: Step) -> CommandResult:
+    """Push the story's commit, and open a pull request if none is open."""
+    return _run_github(step, step.config.commands.open_pull_request)
+
+
+def _check_pull_request(step: Step) -> CommandResult:
+    """Wait for GitHub's checks of the story's commit."""
+    return _run_github(step, step.config.commands.check_pull_request)
+
+
+def _list_github_failures(step: Step) -> list[str]:
+    """Wait for GitHub, and return what the lead must know besides the review."""
+    checked = _check_pull_request(step)
+    # A missing result is no problem here, because the next commit is tested anew.
+    if checked.exit_code != CHECKS_FAILED:
+        return []
+    return [f"{GITHUB_FAILED_TOO}\n{checked.output}"]
 
 
 def _run_github(step: Step, command: list[str]) -> CommandResult:
