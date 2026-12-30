@@ -14,6 +14,9 @@ run | plan | check-examples)
     if [ ! -d "$repository/.git" ]; then
         git clone --quiet "$FACTORY_REPOSITORY" "$repository"
     fi
+    # A git that was stopped leaves its locks behind. A git at work holds one only for
+    # moments, and could belong to a planner in another container.
+    find "$repository/.git" -name "*.lock" -mmin +2 -delete
     git -C "$repository" fetch --quiet origin main
     # Detached, so that no branch here can fall behind the one on GitHub.
     git -C "$repository" checkout --quiet --force --detach origin/main
