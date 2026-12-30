@@ -15,13 +15,16 @@ from factory.interruptions import describe_interruptions, describe_missing_cost
 from factory.size_answer import find_change
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.story_parts import find_unusable_parts
+from factory.trouble import describe_trouble
 
 STYLE = """
 :root { color-scheme: light dark; --ground: light-dark(#f4f6f8, #12181f);
   --card: light-dark(#ffffff, #1b232c); --text: light-dark(#16202b, #e8edf2);
   --soft: light-dark(#4c5967, #a9b5c1); --line: light-dark(#d5dbe1, #34404c);
   --blue: light-dark(#1d4ed8, #8fb2ff); --pale: light-dark(#e0e9ff, #22345c);
-  --box: light-dark(#e7ebef, #29333e); }
+  --box: light-dark(#e7ebef, #29333e);
+  --green: light-dark(#17683a, #7ddc9c); --pale-green: light-dark(#dff5e6, #173a26);
+  --yellow: light-dark(#4a3600, #ffd75e); --pale-yellow: light-dark(#ffe08a, #4a3a0b); }
 body { font: 1rem/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 560px;
   margin: 0 auto; padding: 1.5rem 1rem; background: var(--ground); color: var(--text);
   overflow-wrap: anywhere; }
@@ -55,6 +58,20 @@ section::after { content: ""; display: block; height: 2rem; }
   padding: .75rem 1rem; margin: .75rem 0; }
 /* These move up to the counts, which they belong to. */
 .wait, .allowance { margin: -2rem 0 2.75rem; }
+.result { font-size: 1.25rem; font-weight: 600; }
+.mark { display: inline-block; border-radius: 6px; padding: 0 .6rem; font-weight: 700; }
+.good { background: var(--pale-green); color: var(--green); }
+.trouble { background: var(--pale-yellow); color: var(--yellow); }
+.boxes { width: fit-content; margin: .75rem 0; }
+.boxes > div { display: flex; justify-content: space-between; gap: .375rem; }
+.boxes .mark { display: flex; box-sizing: border-box; min-width: 44px;
+  min-height: 44px; align-items: center; justify-content: center;
+  text-decoration: none; }
+/* Leaves room for the boxes above it, so that a tap hardly moves the page. */
+.told { scroll-margin-top: 22rem; }
+.health .path li { display: flex; justify-content: space-between; gap: 1rem;
+  padding: .2rem 0; }
+h2:target { scroll-margin-top: 0; }
 .urgent > .item { border-color: var(--blue); }
 .item p { margin: .35rem 0; } dl { margin: .35rem 0; }
 dt { color: var(--soft); font-size: .875rem; } dd { margin: 0 0 .35rem; }
@@ -116,6 +133,8 @@ summary { cursor: pointer; list-style-position: outside; }
 body:has(.item:target) > h1 { font-size: 1rem; }
 body:has(.item:target) > :not(h1, section:has(:target)) { display: none; }
 section:has(> .item:target) > :not(:target) { display: none; }
+.health:has(.told:target) .told:not(:target) { display: none; }
+.health:not(:has(.told:target)) .told:not(.shown-first) { display: none; }
 """
 
 # A dot inside an amount or before a small letter, as in "e.g. this", ends nothing.
@@ -129,6 +148,11 @@ setInterval(() => {
   if (!opened.some((step) => step.getClientRects().length)) location.reload();
 }, 30000);
 """
+
+# How many of the stories that finished last the card "Factory health" covers.
+STORIES_IN_HEALTH = 5
+GOOD_MARK = '<span class="mark good">✓</span>'
+TROUBLE_MARK = '<span class="mark trouble">!</span>'
 
 # The parts of a story in the order the owner reads them, in the owner's words.
 PART_LABELS = {
@@ -272,8 +296,10 @@ def render(status: Status, now: datetime) -> str:
     waiting_count = (
         len(waiting) + len(status.proposals) + len(status.examples_to_confirm)
     )
+    blocked_count = len(blocked) + len(status.drift)
     sections = [
-        _summarize(status, waiting_count, len(blocked) + len(status.drift)),
+        _show_health(status.done, blocked_count) if status.done else "",
+        _summarize(status, waiting_count, blocked_count),
         _show_wait(status.wait) if status.wait else "",
         _show_allowance(status.allowance, now) if status.allowance else "",
         _section(
@@ -296,6 +322,7 @@ def render(status: Status, now: datetime) -> str:
             [_show_job(job) for job in blocked]
             + [_show_drift(flag) for flag in status.drift],
             is_urgent=True,
+            heading_id="blocked",
         ),
         _section(
             "Running",
@@ -374,6 +401,130 @@ def _show_other_mismatches(entry: dict[str, Any]) -> str:
     )
 
 
+def _show_health(done: Rows, blocked: int) -> str:
+    """Show whether the last stories ran well, given all finished ones, newest first."""
+    stories = done[:STORIES_IN_HEALTH][::-1]
+    troubled = [story for story in stories if _find_troubles(story)]
+    is_healthy = len(troubled) <= 1 and not blocked
+    result = f"{GOOD_MARK} Healthy" if is_healthy else f"{TROUBLE_MARK} Needs a look"
+    things = "1 thing is" if blocked == 1 else f"{blocked} things are"
+    link = f'<p><a href="#blocked">{things} blocked now.</a></p>' if blocked else ""
+    told = "".join(
+        _show_told(story, stories[number:], is_first=story in troubled[-1:])
+        for number, story in enumerate(stories, 1)
+    )
+    return (
+        '<div class="item health"><h3>Factory health</h3>'
+        f'<p class="result">{result}</p>'
+        f"<p>{len(stories) - len(troubled)} of your last "
+        f"{_count_noun(len(stories))} ran without trouble.</p>{link}"
+        f"{_show_boxes(stories)}{told}{_show_broken_steps(stories)}</div>"
+    )
+
+
+def _find_troubles(story: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return each stage where something went wrong and what did, oldest first."""
+    return [
+        (attempt["stage"], sentence)
+        for attempt in story["attempts"]
+        if (sentence := describe_trouble(attempt))
+    ]
+
+
+def _list_broken_stages(story: dict[str, Any]) -> list[str]:
+    """List the stages where a story had trouble, once each, in their usual order."""
+    broken = {stage for stage, _ in _find_troubles(story)}
+    return [stage for stage in STEP_NAMES if stage in broken]
+
+
+def _count_noun(stories: int) -> str:
+    return f"{stories} {'story' if stories == 1 else 'stories'}"
+
+
+def _show_boxes(stories: Rows) -> str:
+    """Show a mark for each story, as a link to what happened to it."""
+    boxes = ""
+    for story in stories:
+        mark, kind, words = (
+            ("!", "trouble", "trouble")
+            if _find_troubles(story)
+            else ("✓", "good", "no trouble")
+        )
+        boxes += (
+            f'<a class="mark {kind}" href="#health-{story["story_id"]}" '
+            f'aria-label="{escape(story["name"])}: {words}">{mark}</a>'
+        )
+    ages = '<div class="soft"><span>older</span> <span>newest</span></div>'
+    return (
+        f'<div class="boxes"><div>{boxes}</div>{ages if len(stories) > 1 else ""}</div>'
+    )
+
+
+def _show_told(story: dict[str, Any], later: Rows, is_first: bool) -> str:
+    """Tell what happened to a story, and how the later ones went."""
+    troubles = _find_troubles(story)
+    lines, link = ["It ran without trouble."], ""
+    if troubles:
+        steps = ", ".join(STEP_NAMES[stage] for stage in _list_broken_stages(story))
+        lines = [
+            f"Broke at: {steps}.",
+            *(sentence for _, sentence in troubles),
+            f"Extra cost: {_describe_extra_cost(story)}",
+            _describe_since(later),
+        ]
+        link = f'<p><a href="#story-{story["story_id"]}">Open this story</a></p>'
+    return (
+        f'<div class="told{" shown-first" if is_first else ""}" '
+        f'id="health-{story["story_id"]}"><p><b>{escape(story["name"])}</b></p>'
+        f"{''.join(map(_show_line, lines))}{link}</div>"
+    )
+
+
+def _describe_extra_cost(story: dict[str, Any]) -> str:
+    """Give both kinds of cost of the runs that trouble led to, never added up."""
+    charge, estimate = story["extra_charged_usd"], story["extra_subscription_usd"]
+    is_missing = story["extra_runs_without_cost"] > 0
+    amounts = []
+    if charge is not None:
+        amounts.append(f"{_show_dollars(charge)} on Copilot.")
+    if estimate is not None:
+        about = "About" if amounts else "about"
+        amounts.append(
+            f"{about} {_show_dollars(estimate)} of your Claude plan (estimate)."
+        )
+    if not amounts:
+        return "not recorded." if is_missing else "none."
+    if is_missing:
+        amounts.append("The real amount is higher.")
+    return " ".join(amounts)
+
+
+def _describe_since(later: Rows) -> str:
+    """Say how the stories went that finished after one with trouble."""
+    if not later:
+        return "No story has finished since then."
+    count = len(later)
+    quiet = sum(not _find_troubles(story) for story in later)
+    everyone = "the one story after it" if count == 1 else f"all {count} stories"
+    if quiet == 0:
+        return f"Since then: {everyone} had trouble."
+    who = everyone if quiet == count else f"{quiet} of {count} stories"
+    return f"Since then: {who} ran without trouble."
+
+
+def _show_broken_steps(stories: Rows) -> str:
+    """Show at which steps these stories had trouble, closed at first."""
+    rows = ""
+    for stage, name in STEP_NAMES.items():
+        count = sum(stage in _list_broken_stages(story) for story in stories)
+        shown = f"{TROUBLE_MARK} {_count_noun(count)}" if count else "no trouble"
+        rows += f"<li><span>{name}</span> <span>{shown}</span></li>"
+    return (
+        "<details><summary>Which part breaks</summary>"
+        f'<ol class="path">{rows}</ol></details>'
+    )
+
+
 def _summarize(status: Status, waiting: int, blocked: int) -> str:
     counts = [
         ("waiting on you", waiting, waiting > 0),
@@ -414,11 +565,18 @@ def _show_allowance(report: dict[str, Any], now: datetime) -> str:
     return f'<div class="soft allowance">{shown}</div>'
 
 
-def _section(title: str, line: str, items: list[str], is_urgent: bool = False) -> str:
+def _section(
+    title: str,
+    line: str,
+    items: list[str],
+    is_urgent: bool = False,
+    heading_id: str = "",
+) -> str:
     """Show a section of the page. The line explains what is in it."""
     content = "".join(items) or '<p class="soft">Nothing.</p>'
+    shown_id = f' id="{heading_id}"' if heading_id else ""
     return (
-        f'<section class="{"urgent" if is_urgent else ""}"><h2>{title}</h2>'
+        f'<section class="{"urgent" if is_urgent else ""}"><h2{shown_id}>{title}</h2>'
         f'<p class="soft">{line}</p>{content}</section>'
     )
 
@@ -541,9 +699,9 @@ def _count_stories(stories: Rows) -> str:
     counts = [f"{merged} merged", f"{len(stories) - len(endings)} under way"]
     if len(endings) > merged:
         counts.append(f"{len(endings) - merged} ended without merging")
-    noun = "story" if len(stories) == 1 else "stories"
     return (
-        f'<div class="soft counts"><div>{len(stories)} {noun} in this effort</div>'
+        '<div class="soft counts">'
+        f"<div>{_count_noun(len(stories))} in this effort</div>"
         f"<div>{', '.join(counts)}. "
         f"{MEANING_OF_MERGED}</div></div>"
     )
@@ -852,11 +1010,11 @@ def _show_changes(status: Status) -> str:
     rows = "".join(
         f"<li><span class='soft'>{show_time(change['at'])}</span> "
         f"{escape(change['subject'])}: {escape(change['what'][:300])}</li>"
-        for change in status.changes
+        for change in status.changes[:CHANGES_SHOWN]
     )
     more = (
         f'<p class="soft">Only the newest {CHANGES_SHOWN} are shown.</p>'
-        if len(status.changes) == CHANGES_SHOWN
+        if len(status.changes) > CHANGES_SHOWN
         else ""
     )
     return _section(

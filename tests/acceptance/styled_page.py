@@ -28,6 +28,7 @@ PROPERTIES = {
     "height",
     "max-width",
     "min-height",
+    "min-width",
     "opacity",
     "overflow-wrap",
     "overflow-x",

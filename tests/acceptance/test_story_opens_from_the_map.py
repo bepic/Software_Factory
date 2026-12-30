@@ -49,9 +49,9 @@ BOLD_LINES = {
     "Anchor": promise("Anchor"),
 }
 # All words of the page while no story is opened. The list of changes is left out, and
-# STEPS stands for the seven steps.
+# STEPS stands for the seven steps and CARD for the words of the card.
 WHOLE_PAGE = """
-Factory status Written TIME
+Factory status Written TIME CARD
 2 waiting on you 5 blocked 1 running 1 queued
 What we are building and why
 Your goals, the efforts that work toward them, and all their stories.
@@ -114,6 +114,16 @@ Cost by stage
 What each kind of work has cost.
 Tokens Claude plan (est.) In progress Building 0 $0.30 $0.30
 """
+# All words of the card "Factory health". Its boxes may show the names of the stories.
+CARD = re.compile(
+    r"\bFactory health ! Needs a look "
+    r"2 of your last 2 stories ran without trouble\. "
+    r"5 things? (?:is|are) blocked now\. "
+    r"(?:✓|Opener|Teapot|no trouble|older|newest|[:,·]|\s)+ Which part breaks "
+    r"Check against decisions:? no trouble Write tests:? no trouble "
+    r"Build:? no trouble Review:? no trouble Pull request and demo:? no trouble "
+    r"Merge:? no trouble Record what changed:? no trouble(?= 2 waiting on you)"
+)
 STEPS_SHOWN = re.compile(
     r"Check against decisions: .*? Record what changed: still to come"
 )
@@ -154,7 +164,9 @@ def busy_factory(factory):
     add(factory, "story", "Opener", effort_id, old_body)
     merge_story(factory)
     add(factory, "story", "Teapot", effort_id)
-    end_story(factory)
+    # The owner ends it, because that is no trouble.
+    bring_into_state(factory, "architecture_check", "waiting on you")
+    factory.answer(approved=False)
     kettle_id = add(factory, "story", "Kettle", effort_id)
     move_to(factory, "demo")
     wait_at_demo(factory)
@@ -236,7 +248,8 @@ def shorten(page):
     for element in page.elements:
         if element.tag == "li" and find_part(page, element) == "Changed so far":
             text = text.replace(f"{element.read_text()} ", "", 1)
-    text = STEPS_SHOWN.sub("STEPS", re.sub(TIME, "TIME", text))
+    text = CARD.sub("CARD", re.sub(TIME, "TIME", text))
+    text = STEPS_SHOWN.sub("STEPS", text)
     return re.sub(r"\b([jp])\d+\b", r"\1N", text)
 
 
@@ -354,8 +367,8 @@ def test_no_copy_of_the_steps_is_added(busy_factory):
     find_entry_id(page, "Kettle")
     paths = [element for element in page.elements if element.is_path()]
     # One for each story, and one for each of the four mismatches. Ribbon is queued
-    # and doesn't match, so it has no other entry.
-    assert len(paths) == len(BOLD_LINES) - 1 + 2 * len(MISMATCHES)
+    # and doesn't match, so it has no other entry. The last one is in the card.
+    assert len(paths) == len(BOLD_LINES) - 1 + 2 * len(MISMATCHES) + 1
 
 
 def test_all_content_stays_readable_in_an_old_browser(busy_factory):

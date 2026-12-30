@@ -2,6 +2,7 @@ import re
 import sys
 from datetime import timedelta
 from decimal import Decimal
+from html import unescape
 
 import psycopg
 import pytest
@@ -84,6 +85,25 @@ def test_blocked_and_done_stories_show_where_they_ended(story):
     story.answer(approved=True)
     run_until_idle(story.runner, story.config)
     assert "Add numbers · merged" in read_section(story, "Done", "Cost by")
+
+
+def test_troubles_are_told_in_the_order_they_happened(story):
+    """A second trouble at the review is told before the build's between the two."""
+    wrong = {"write": {"calculator.py": "def add(a, b):\n    return 0\n"}}
+    story.run(
+        building=[WRITE_CODE, wrong, WRITE_CODE],
+        reviewing=[say("failed"), say("failed")],
+    )
+    story.answer(approved=False)
+
+    card = unescape(read_section(story, "Factory health", "Extra cost"))
+    assert card.endswith(
+        "Broke at: Build, Review. "
+        "The reviewer found something to fix, so it went back to the lead. "
+        "The factory didn't accept the work, so it went back to the lead. "
+        "The reviewer found something to fix, but no fix rounds were left, so the "
+        "factory asked you. "
+    )
 
 
 def test_the_steps_on_the_page_are_the_stages_the_runner_uses():

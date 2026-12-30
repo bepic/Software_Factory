@@ -24,6 +24,8 @@ OUTPUT_KEPT = 4000
 SECONDS_TO_EXIT = 10
 # The code a shell gives for a command it can't find.
 COULD_NOT_START = 127
+# The status page recognizes the cost limit by these words, so they can't change.
+COST_LIMIT_REACHED = "Spent $"
 
 # These let their holder approve work or act as the runner.
 LEDGER_SECRETS = (
@@ -328,7 +330,9 @@ def _refuse_overspending(usage: Usage, cost_cap_usd: Decimal) -> None:
     if cost is None:
         cost = usage.estimated_cost_usd
     if cost is not None and cost >= cost_cap_usd:
-        raise LimitReached(f"Spent ${cost}, which reaches the cap of ${cost_cap_usd}")
+        raise LimitReached(
+            f"{COST_LIMIT_REACHED}{cost}, which reaches the cap of ${cost_cap_usd}"
+        )
 
 
 @contextmanager

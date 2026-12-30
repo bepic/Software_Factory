@@ -7,7 +7,9 @@ from typing import Any
 import psycopg
 
 from factory.ledger import (
+    RUN_WAS_INTERRUPTED,
     count_interruptions,
+    count_restarts,
     find_newest_allowance,
     find_wait,
     read_rows,
@@ -66,7 +68,8 @@ def read_status(connection: psycopg.Connection) -> Status:
             queued=queued,
             drift=drift,
             done=done,
-            changes=read_rows(connection, CHANGES, [viewed_at, CHANGES_SHOWN]),
+            # One more than is shown, which tells whether any are left out.
+            changes=read_rows(connection, CHANGES, [viewed_at, CHANGES_SHOWN + 1]),
             examples=read_rows(connection, EXAMPLES),
             story_costs=read_rows(connection, _group_costs(STORY_NAME)),
             workstream_costs=read_rows(
@@ -108,6 +111,9 @@ SUM_COSTS = """select sum(charged_cost_usd) as charged_usd,
         -- All runs of one job have the same.
         min(billing) as billing
     from factory.run"""
+
+WAITED_FOR_CLAUDE = """exists (
+    select from factory.limit_wait where limit_wait.run_id = run.id)"""
 
 # Goals, efforts and stories with their newest text and parent. An entity is created
 # when it is first approved, so the order of the ids is the order of approval.
@@ -197,16 +203,25 @@ left join factory.story_state story on story.story_id = flag.story_id
 where flag.resolved_at is null order by flag.id
 """
 
-DONE = """
+# The extra cost is that of the runs that were stopped or unusable, or in a fix round.
+DONE = f"""
 select state.story_id, state.name, state.stage, state.state, state.fix_round,
     state.merged, event.happened_at,
     (select evidence ->> 'pull_request' from factory.verdict
      join factory.job on job.id = verdict.job_id
      where job.story_id = state.story_id and evidence ? 'pull_request'
-     order by verdict.id desc limit 1) as pull_request
+     order by verdict.id desc limit 1) as pull_request,
+    extra.subscription_usd as extra_subscription_usd,
+    extra.charged_usd as extra_charged_usd,
+    extra.runs_without_cost as extra_runs_without_cost
 from factory.story_state state
 join lateral (select happened_at from factory.job_event
               where job_id = state.job_id order by id desc limit 1) event on true
+cross join lateral ({SUM_COSTS}
+    where run.subject_id = state.story_id and not {WAITED_FOR_CLAUDE}
+        and (run.outcome in ('failed', 'killed') or exists (
+            select from factory.job where job.id = run.job_id and job.fix_round > 0
+        ))) extra
 where state.finished order by event.happened_at desc
 """
 
@@ -227,7 +242,9 @@ select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     ) as duration,
     answer.result as answer, answer.reason as answer_reason,
     cost.subscription_usd, cost.charged_usd, cost.runs_without_cost, cost.billing,
-    {count_interruptions("job.id")} as interruptions
+    {count_interruptions("job.id")} as interruptions,
+    {count_restarts("job.id")} as restarts,
+    work.worker, work.limit_reached, work.unusable_runs
 from factory.job
 join factory.verdict on verdict.job_id = job.id and verdict.given_by_id is null
 left join factory.run on run.id = verdict.run_id
@@ -235,6 +252,16 @@ left join factory.entity agent on agent.id = run.agent_id
 left join factory.verdict answer
     on answer.job_id = job.id and answer.given_by_id is not null
 cross join lateral ({SUM_COSTS} where run.job_id = job.id) cost
+-- The verdict names no run if the step stopped before its agent started again.
+cross join lateral (
+    select min(worker.name) as worker,
+        min(run.failure_reason) filter (where run.outcome = 'killed'
+            and run.failure_reason <> '{RUN_WAS_INTERRUPTED}') as limit_reached,
+        count(*) filter (where run.outcome = 'failed'
+            and not {WAITED_FOR_CLAUDE}) as unusable_runs
+    from factory.run join factory.entity worker on worker.id = run.agent_id
+    where run.job_id = job.id
+) work
 where job.story_id = any(%s::bigint[])
     and not verdict.evidence ? 'change_handed_over'
 order by job.id
