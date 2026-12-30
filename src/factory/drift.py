@@ -19,7 +19,7 @@ def compare_with_git(connection: psycopg.Connection, config: Config) -> None:
     found = []
     for story in stories:
         # A job in progress is ahead of the ledger until it is recorded.
-        if story["state"] == "claimed" or story["commit_sha"] is None:
+        if story["in_progress"] or story["commit_sha"] is None:
             continue
         branch_commit = branches.get(story["story_id"])
         found += [

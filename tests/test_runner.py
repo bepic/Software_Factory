@@ -381,7 +381,8 @@ def test_a_killed_runner_resumes_where_it_left_off(story, logins):
     assert story.list_stages()[-1] == ("architecture_record", 0, "passed")
     interrupted = story.list_runs()[2]
     assert (interrupted["outcome"], interrupted["input_tokens"]) == ("killed", 42)
-    assert "junk.py" not in run_git(story.repository, "ls-tree", "-r", "main")
+    # The second agent didn't delete it, so it is part of the build.
+    assert "junk.py" in run_git(story.repository, "ls-tree", "-r", "main")
 
 
 def wait_until(is_true, seconds=30) -> None:

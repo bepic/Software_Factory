@@ -1,16 +1,25 @@
 """Works through queued jobs one at a time and records how each one ended."""
 
+from functools import partial
+
 import psycopg
 
 from factory import ledger
+from factory.agent_runs import may_change
 from factory.checks import fetch_base, install, open_workspace
+from factory.clock import AwakeClock
 from factory.config import Config
 from factory.drift import compare_with_git
+from factory.interruptions import MOST_INTERRUPTIONS, describe_giving_up
+from factory.ledger import Result
 from factory.processes import UnusableAnswer, stop_leftover_agent
 from factory.stages import STAGES, answer_rejected_run
 from factory.status_page import write_status_page
-from factory.step import CannotContinue, RunRejected, Step, block
-from factory.workspace import GitFailed, find_commit
+from factory.step import CannotContinue, Interrupted, RunRejected, Step, block
+from factory.workspace import GitFailed, find_commit, remove_leftover_locks
+
+# Whose unfinished files are kept. The other agents only read.
+WRITERS = {"test_writing": "test_writer", "building": "lead"}
 
 
 class RunnerNameTaken(Exception):
@@ -28,9 +37,8 @@ def run_until_idle(connection: psycopg.Connection, config: Config) -> int:
     done = 0
     while (job_id := ledger.claim_job(connection, config.runner_name)) is not None:
         write_status_page(connection, config.status_page)
-        do_job(connection, config, job_id)
+        done += do_job(connection, config, job_id)
         write_status_page(connection, config.status_page)
-        done += 1
     return done
 
 
@@ -41,27 +49,62 @@ def take_runner_name(connection: psycopg.Connection, config: Config) -> None:
             f'A runner named "{config.runner_name}" is already running.'
         )
     for process_file in config.worktrees.glob("*.agent.json"):
-        stop_leftover_agent(process_file)
+        stop_leftover_agent(process_file, config.agent_user)
+    remove_leftover_locks(config.repository)
 
 
-def do_job(connection: psycopg.Connection, config: Config, job_id: int) -> None:
-    step = _start_step(connection, config, job_id)
-    try:
-        # This also throws away whatever a killed run left behind.
-        step.workspace.reset(step.start_commit)
-        install(config, step.workspace)
-        result = STAGES[step.stage](step)
-    except RunRejected as problem:
-        result = answer_rejected_run(step, str(problem))
-    except (CannotContinue, GitFailed, UnusableAnswer) as problem:
-        result = block(step, str(problem))
+def do_job(connection: psycopg.Connection, config: Config, job_id: int) -> bool:
+    """Do a job and record its result. False if a sleep put it back in the queue."""
+    interruptions = ledger.read_interruptions(connection, job_id)
+    with AwakeClock() as clock:
+        step = _start_step(connection, config, job_id, clock)
+        if interruptions.count >= MOST_INTERRUPTIONS:
+            result = block(step, describe_giving_up(interruptions.count))
+        else:
+            try:
+                result = _work_on(step, interruptions.may_keep_files)
+            except Interrupted:
+                ledger.requeue_interrupted_jobs(connection, config.runner_name)
+                return False
+    if "problems" in result.evidence:
+        # The work was refused, or the agent stopped with a question.
+        step.workspace.refuse_unfinished(step.start_commit)
     if step.workspace.path.exists():
         # Rejected work goes, so the branch always matches the ledger.
         step.workspace.reset(result.commit_sha)
     ledger.record_result(connection, job_id, result, step.run_id)
+    step.workspace.forget_unfinished()
+    return True
 
 
-def _start_step(connection: psycopg.Connection, config: Config, job_id: int) -> Step:
+def _work_on(step: Step, may_keep_files: bool) -> Result:
+    try:
+        _prepare_workspace(step, may_keep_files)
+        install(step.config, step.workspace)
+        return STAGES[step.stage](step)
+    except RunRejected as problem:
+        result = answer_rejected_run(step, str(problem))
+    except (CannotContinue, GitFailed, UnusableAnswer) as problem:
+        result = block(step, str(problem))
+    if result.result == "blocked" and step.clock.has_slept():
+        raise Interrupted(result.reason)
+    return result
+
+
+def _prepare_workspace(step: Step, may_keep_files: bool) -> None:
+    """Undo what an earlier run left behind, but first store what may stay."""
+    writer = WRITERS.get(step.stage)
+    if writer and may_keep_files:
+        is_allowed = partial(may_change, step.config.agents[writer])
+        step.workspace.set_aside_unfinished(step.start_commit, is_allowed)
+    else:
+        step.workspace.forget_unfinished()
+    step.workspace.reset(step.start_commit)
+
+
+def _start_step(
+    connection: psycopg.Connection, config: Config, job_id: int, clock: AwakeClock
+) -> Step:
     context = ledger.read_job_context(connection, job_id)
     story_id = context["story_id"]
     return Step(
@@ -75,4 +118,5 @@ def _start_step(connection: psycopg.Connection, config: Config, job_id: int) -> 
         workspace=open_workspace(config, f"story-{story_id}"),
         start_commit=context["commit_sha"]
         or find_commit(config.repository, config.base_ref),
+        clock=clock,
     )

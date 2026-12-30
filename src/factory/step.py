@@ -5,6 +5,7 @@ from typing import Any
 
 import psycopg
 
+from factory.clock import AwakeClock
 from factory.config import Config
 from factory.ledger import NextJob, Result
 from factory.processes import Answer
@@ -24,6 +25,10 @@ class RunRejected(Exception):
     """The agent hit a limit or changed something it may not change."""
 
 
+class Interrupted(Exception):
+    """The computer slept during the step, which then ended without a result."""
+
+
 @dataclass
 class Step:
     connection: psycopg.Connection
@@ -35,6 +40,8 @@ class Step:
     context: dict[str, Any]
     workspace: Workspace
     start_commit: str
+    # Open for the whole step, so it tells whether the computer slept meanwhile.
+    clock: AwakeClock
     # The latest agent run, so the verdict can point to it.
     run_id: int | None = None
 

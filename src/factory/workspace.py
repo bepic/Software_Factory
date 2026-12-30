@@ -5,8 +5,11 @@ import os
 import pwd
 import shutil
 import subprocess
+import tempfile
+from collections.abc import Callable
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Any
 
 GIT = [
     "git",
@@ -42,10 +45,12 @@ class Workspace:
         # Named here rather than found through the workspace's .git file, which an
         # agent could point at settings that make git run its own commands.
         self._git_folder = repository / ".git" / "worktrees" / name
+        # Not a branch, so it is no mismatch between git and the ledger.
+        self._unfinished = f"refs/unfinished/{name}"
 
     def reset(self, commit: str) -> None:
         """Bring the files back to a commit, creating the workspace if needed."""
-        if self.path.exists() and self._git_folder.exists():
+        if self._is_complete():
             self._restore_link()
             self._git("checkout", "--force", "-B", self.branch, commit)
             # Ignored files stay, so installed packages survive.
@@ -68,9 +73,44 @@ class Workspace:
         run_git(self.repository, "worktree", "remove", "--force", str(self.path))
         run_git(self.repository, "branch", "-D", self.branch)
 
+    def set_aside_unfinished(
+        self, start: str, is_allowed: Callable[[str], bool]
+    ) -> None:
+        """Store what an interrupted agent changed, as far as it was allowed to."""
+        # It is still there if the last start was interrupted before its agent ran.
+        if self._has_unfinished():
+            return
+        kept = start
+        if self._is_complete() and self._is_on_branch():
+            tree = self._write_allowed_tree(start, is_allowed)
+            kept = self._git("commit-tree", tree, "-p", start, "-m", "Unfinished")
+        run_git(self.repository, "update-ref", self._unfinished, kept.strip())
+
+    def refuse_unfinished(self, start: str) -> None:
+        """Make sure that nothing is kept, even if the runner stops right now."""
+        run_git(self.repository, "update-ref", self._unfinished, start)
+
+    def bring_back_unfinished(self) -> list[str]:
+        """Add the stored changes to a workspace that has none, and list them."""
+        if not self._has_unfinished():
+            return []
+        changes = self._git(
+            *("diff", "--name-status", "--no-renames", "-z", "HEAD", self._unfinished)
+        ).split("\0")
+        self._git("read-tree", "--reset", "-u", self._unfinished)
+        self._hand_over()
+        self.forget_unfinished()
+        return [
+            f"{path} (deleted)" if status == "D" else path
+            for status, path in zip(changes[::2], changes[1::2], strict=False)
+        ]
+
+    def forget_unfinished(self) -> None:
+        run_git(self.repository, "update-ref", "-d", self._unfinished)
+
     def list_changes(self, since: str) -> list[str]:
         """List every file that differs from a commit, committed or not."""
-        if self._git("rev-parse", "--abbrev-ref", "HEAD").strip() != self.branch:
+        if not self._is_on_branch():
             raise LeftBranch(f"The workspace is no longer on branch {self.branch}")
         # The agent may have committed. The runner makes the commit that counts.
         self._git("reset", "--soft", since)
@@ -105,9 +145,39 @@ class Workspace:
                 total += int(added) + int(removed)
         return total
 
-    def _git(self, *arguments: str) -> str:
+    def _is_complete(self) -> bool:
+        # Without this file, git was stopped while it created the workspace.
+        return self.path.exists() and (self._git_folder / "commondir").exists()
+
+    def _is_on_branch(self) -> bool:
+        head = (self._git_folder / "HEAD").read_text().strip()
+        return head == f"ref: refs/heads/{self.branch}"
+
+    def _has_unfinished(self) -> bool:
+        return run_git(self.repository, "for-each-ref", self._unfinished) != ""
+
+    def _write_allowed_tree(self, start: str, is_allowed: Callable[[str], bool]) -> str:
+        """Store all files as they are now, but forbidden ones as they were."""
+        with tempfile.TemporaryDirectory() as folder:
+            # The workspace's own index can be damaged, or hide a change.
+            index = Path(folder) / "index"
+            self._git("read-tree", start, index=index)
+            self._git("add", "--all", index=index)
+            changes = self._git(
+                *("diff-index", "--cached", "--no-renames", "-z", start), index=index
+            ).split("\0")
+            undone = ""
+            for change, path in zip(changes[::2], changes[1::2], strict=False):
+                if not is_allowed(path):
+                    old_mode, _, old_hash, *_ = change.removeprefix(":").split()
+                    # A file that wasn't there has mode 0, which removes it.
+                    undone += f"{old_mode} {old_hash}\t{path}\0"
+            self._git("update-index", "-z", "--index-info", index=index, given=undone)
+            return self._git("write-tree", index=index).strip()
+
+    def _git(self, *arguments: str, **options: Any) -> str:
         folders = (f"--git-dir={self._git_folder}", f"--work-tree={self.path}")
-        return run_git(self.path, *folders, *arguments)
+        return run_git(self.path, *folders, *arguments, **options)
 
     def _restore_link(self) -> None:
         link = self.path / ".git"
@@ -133,10 +203,29 @@ class Workspace:
                     os.lchown(path, owner.pw_uid, owner.pw_gid)
 
 
-def run_git(directory: Path, *arguments: str) -> str:
+def remove_leftover_locks(repository: Path) -> None:
+    """Remove the locks of a git that was stopped. Nothing may be using git now."""
+    folder = repository / ".git"
+    # Git allows no branch or tag that ends like this.
+    leftovers = list(folder.rglob("*.lock"))
+    # This is how git marks a workspace that it hasn't finished creating.
+    leftovers += folder.glob("worktrees/*/locked")
+    for leftover in leftovers:
+        leftover.unlink()
+
+
+def run_git(
+    directory: Path,
+    *arguments: str,
+    index: Path | None = None,
+    given: str | None = None,
+) -> str:
+    """Run git, if needed with another index than its own or with text to read."""
     result = subprocess.run(
         [*GIT, *arguments],
         cwd=directory,
+        env=os.environ | ({"GIT_INDEX_FILE": str(index)} if index else {}),
+        input=given,
         capture_output=True,
         encoding="utf-8",
         errors="replace",

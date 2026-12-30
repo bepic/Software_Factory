@@ -15,6 +15,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import IO, Any
 
+from factory.clock import AwakeClock
 from factory.in_short import find_usable_sentence
 from factory.ledger import ToolCall, Usage
 
@@ -44,6 +45,10 @@ class LimitReached(Exception):
 
 class UnusableAnswer(Exception):
     """The agent crashed or said something the runner doesn't recognize."""
+
+
+class MissingAnswer(UnusableAnswer):
+    """The agent ended without an answer."""
 
 
 @dataclass(frozen=True)
@@ -123,14 +128,14 @@ def run_command(
         except OSError as problem:
             return CommandResult(COULD_NOT_START, str(problem))
         try:
-            exit_code = process.wait(time_limit_seconds)
-            note = ""
-        except subprocess.TimeoutExpired:
-            exit_code = -signal.SIGKILL
-            note = f"\nStopped after {time_limit_seconds} seconds."
+            with _time_limit(process, time_limit_seconds) as timed_out:
+                exit_code = process.wait()
         finally:
             _stop_group(process)
             _stop_everything_of(user)
+        # It may have ended well just before it would have been stopped.
+        is_stopped = timed_out.is_set() and exit_code != 0
+        note = f"\nStopped after {time_limit_seconds} seconds." if is_stopped else ""
         return CommandResult(exit_code, _read_end(output) + note)
 
 
@@ -178,29 +183,28 @@ def run_agent[Reply](
             _stop_everything_of(agent.user)
             process.stdout.close()
             agent.process_file.unlink(missing_ok=True)
-        if exit_code != 0 or answer is None:
+        if answer is None:
+            raise MissingAnswer(
+                f"Exit code {exit_code}, answer missing. {_read_end(errors)}"
+            )
+        if exit_code != 0:
             raise UnusableAnswer(
-                f"Exit code {exit_code}, answer {'given' if answer else 'missing'}. "
-                f"{_read_end(errors)}"
+                f"Exit code {exit_code}, answer given. {_read_end(errors)}"
             )
         return answer
 
 
-def stop_leftover_agent(process_file: Path) -> None:
+def stop_leftover_agent(process_file: Path, user: str) -> None:
     """Stop an agent that outlived the runner that started it."""
-    if not process_file.exists():
-        return
     try:
         leftover = json.loads(process_file.read_text())
-    except json.JSONDecodeError:
-        # The runner died while writing the file, just after starting the agent.
-        raise RuntimeError(
-            f"{process_file} is damaged, so an agent may still be running. Stop it, "
-            "then delete the file."
-        ) from None
+    except ValueError:
+        # The runner died while writing the file. The agent's user still finds it.
+        leftover = {"started": ""}
     # The number may since have gone to an unrelated process.
     if leftover["started"] and _start_time(leftover["id"]) == leftover["started"]:
         os.killpg(leftover["id"], signal.SIGKILL)
+    _stop_everything_of(user)
     process_file.unlink()
 
 
@@ -295,18 +299,15 @@ def _refuse_overspending(usage: Usage, cost_cap_usd: Decimal) -> None:
 
 @contextmanager
 def _time_limit(process: subprocess.Popen, seconds: float) -> Iterator[threading.Event]:
+    """Stop a process after this many seconds. Time asleep doesn't count."""
     timed_out = threading.Event()
 
     def stop() -> None:
         timed_out.set()
         _kill_group(process)
 
-    timer = threading.Timer(seconds, stop)
-    timer.start()
-    try:
+    with AwakeClock(seconds, stop):
         yield timed_out
-    finally:
-        timer.cancel()
 
 
 def _wait_for_exit(process: subprocess.Popen) -> int:
