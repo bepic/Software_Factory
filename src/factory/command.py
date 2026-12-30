@@ -12,6 +12,7 @@ import psycopg
 
 from factory import ledger
 from factory.checks import fetch_base
+from factory.claude_limit import describe_wait
 from factory.config import InvalidConfig, load_config
 from factory.examples import check_examples
 from factory.ledger import NotInLedger
@@ -20,7 +21,7 @@ from factory.planning import hold_conversation
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
 from factory.size_answer import CHANGE_OPENING
 from factory.status import RUNNER_IS_ON
-from factory.status_page import STEP_NAMES, write_status_page
+from factory.status_page import STEP_NAMES, show_time, write_status_page
 from factory.step import CannotContinue
 
 
@@ -111,6 +112,8 @@ def check_work(arguments: argparse.Namespace) -> None:
         # Only looks, because taking the runner's name could stop a real start.
         if ledger.read_rows(owner, RUNNER_IS_ON)[0]["is_on"]:
             print("Already running.")
+        elif wait := ledger.find_wait(owner):
+            print(f"{describe_wait(wait)} until {show_time(wait['next_try_at'])}.")
         elif work := ledger.find_work(owner, config.runner_name):
             print(f"Work: {STEP_NAMES[work['stage']]} of {work['name']}")
         else:

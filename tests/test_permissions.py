@@ -33,6 +33,7 @@ ALLOWED = {
         "requeue_interrupted_jobs",
         "start_run",
         "store_example_test",
+        "wait_for_limit",
     },
     "factory_agent": {"job_context", "propose", "write_note"},
 }
@@ -99,6 +100,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0003_agents.sql",
         "0004_status.sql",
         "0005_explanation.sql",
+        "0006_limit_wait.sql",
     ]
     assert second == []
 

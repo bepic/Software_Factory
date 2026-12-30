@@ -12,6 +12,7 @@ from factory.config import AgentSettings, Config
 from factory.processes import (
     AgentCommand,
     Answer,
+    ClaudeLimitReached,
     LimitReached,
     Listener,
     MissingAnswer,
@@ -20,7 +21,7 @@ from factory.processes import (
     parse_verdict,
     run_agent,
 )
-from factory.step import Interrupted, RunRejected, Step
+from factory.step import Interrupted, RunRejected, Step, StoppedAtLimit
 from factory.workspace import LeftBranch, matches_any
 
 ANSWER_ATTEMPTS = 2
@@ -89,6 +90,9 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
     except (RunRejected, LeftBranch) as problem:
         ledger.finish_run(step.connection, step.run_id, "failed", str(problem))
         raise RunRejected(str(problem)) from problem
+    except ClaudeLimitReached as problem:
+        # Recording the wait also closes this run.
+        raise StoppedAtLimit(str(problem), problem.limit) from problem
     except UnusableAnswer as problem:
         if isinstance(problem, MissingAnswer) and step.clock.has_slept():
             # Putting the step back in the queue also closes this run.

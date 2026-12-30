@@ -15,7 +15,14 @@ from factory.ledger import Result
 from factory.processes import UnusableAnswer, stop_leftover_agent
 from factory.stages import STAGES, answer_rejected_run
 from factory.status_page import write_status_page
-from factory.step import CannotContinue, Interrupted, RunRejected, Step, block
+from factory.step import (
+    CannotContinue,
+    Interrupted,
+    RunRejected,
+    Step,
+    StoppedAtLimit,
+    block,
+)
 from factory.workspace import GitFailed, find_commit, remove_leftover_locks
 
 # Whose unfinished files are kept. The other agents only read.
@@ -27,7 +34,7 @@ class RunnerNameTaken(Exception):
 
 
 def run_until_idle(connection: psycopg.Connection, config: Config) -> int:
-    """Do every queued job and return how many were done."""
+    """Do every queued job, up to a Claude limit, and return how many were done."""
     take_runner_name(connection, config)
     fetch_base(config)
     # Before requeueing, because an interrupted job may be ahead of the ledger.
@@ -37,9 +44,25 @@ def run_until_idle(connection: psycopg.Connection, config: Config) -> int:
     done = 0
     while (job_id := ledger.claim_job(connection, config.runner_name)) is not None:
         write_status_page(connection, config.status_page)
-        done += do_job(connection, config, job_id)
+        try:
+            done += do_job(connection, config, job_id)
+        except StoppedAtLimit:
+            done += _ask_after_too_many_interruptions(connection, config, job_id)
+            write_status_page(connection, config.status_page)
+            # Any other step would run into the same limit.
+            break
         write_status_page(connection, config.status_page)
     return done
+
+
+def _ask_after_too_many_interruptions(
+    connection: psycopg.Connection, config: Config, job_id: int
+) -> bool:
+    """Ask the owner now rather than after the wait. False if there is no need."""
+    if ledger.read_interruptions(connection, job_id).count < MOST_INTERRUPTIONS:
+        return False
+    # The job was the oldest in the queue, so this claims the same one again.
+    return do_job(connection, config, ledger.claim_job(connection, config.runner_name))
 
 
 def take_runner_name(connection: psycopg.Connection, config: Config) -> None:
@@ -66,6 +89,9 @@ def do_job(connection: psycopg.Connection, config: Config, job_id: int) -> bool:
             except Interrupted:
                 ledger.requeue_interrupted_jobs(connection, config.runner_name)
                 return False
+            except StoppedAtLimit as stop:
+                ledger.wait_for_limit(connection, step.run_id, str(stop), stop.limit)
+                raise
     if "problems" in result.evidence:
         # The work was refused, or the agent stopped with a question.
         step.workspace.refuse_unfinished(step.start_commit)

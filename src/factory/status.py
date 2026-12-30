@@ -6,7 +6,7 @@ from typing import Any
 
 import psycopg
 
-from factory.ledger import count_interruptions, read_rows
+from factory.ledger import count_interruptions, find_wait, read_rows
 
 CHANGES_SHOWN = 40
 
@@ -17,6 +17,8 @@ Rows = list[dict[str, Any]]
 class Status:
     viewed_at: datetime | None
     runner_is_on: bool
+    # The Claude limit that the factory waits for.
+    wait: dict[str, Any] | None
     approved_work: Rows
     proposals: Rows
     examples_to_confirm: Rows
@@ -47,6 +49,7 @@ def read_status(connection: psycopg.Connection) -> Status:
         return Status(
             viewed_at=viewed_at,
             runner_is_on=read_rows(connection, RUNNER_IS_ON)[0]["is_on"],
+            wait=find_wait(connection),
             approved_work=read_rows(connection, APPROVED_WORK),
             proposals=read_rows(connection, PROPOSALS),
             examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),

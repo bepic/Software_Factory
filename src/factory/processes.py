@@ -17,7 +17,7 @@ from typing import IO, Any
 
 from factory.clock import AwakeClock
 from factory.in_short import find_usable_sentence
-from factory.ledger import ToolCall, Usage
+from factory.ledger import ClaudeLimit, ToolCall, Usage
 
 OUTPUT_KEPT = 4000
 SECONDS_TO_EXIT = 10
@@ -49,6 +49,14 @@ class UnusableAnswer(Exception):
 
 class MissingAnswer(UnusableAnswer):
     """The agent ended without an answer."""
+
+
+class ClaudeLimitReached(MissingAnswer):
+    """The agent ended without an answer because of a limit of the Claude plan."""
+
+    def __init__(self, reason: str, limit: ClaudeLimit) -> None:
+        super().__init__(reason)
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -149,7 +157,8 @@ def run_agent[Reply](
 
     The agent reads its task as JSON from standard input. It writes one JSON
     object per line: any number of {"usage": {...}} with its totals so far and
-    {"tool_call": {...}} for each finished call, then one {"answer": {...}}.
+    {"tool_call": {...}} for each finished call, then one {"answer": {...}}, or
+    {"limit": {...}} if a Claude limit left it without an answer.
     """
     with tempfile.TemporaryFile() as task_file, tempfile.TemporaryFile() as errors:
         task_file.write(json.dumps(task).encode())
@@ -183,10 +192,11 @@ def run_agent[Reply](
             _stop_everything_of(agent.user)
             process.stdout.close()
             agent.process_file.unlink(missing_ok=True)
-        if answer is None:
-            raise MissingAnswer(
-                f"Exit code {exit_code}, answer missing. {_read_end(errors)}"
-            )
+        if answer is None or isinstance(answer, ClaudeLimit):
+            reason = f"Exit code {exit_code}, answer missing. {_read_end(errors)}"
+            if answer is None:
+                raise MissingAnswer(reason)
+            raise ClaudeLimitReached(reason, answer)
         if exit_code != 0:
             raise UnusableAnswer(
                 f"Exit code {exit_code}, answer given. {_read_end(errors)}"
@@ -256,7 +266,7 @@ def _read_answer[Reply](
     cost_cap_usd: Decimal,
     parse_answer: Callable[[Any], Reply],
     listener: Listener,
-) -> Reply | None:
+) -> Reply | ClaudeLimit | None:
     for line in lines:
         try:
             event = json.loads(line)
@@ -265,6 +275,8 @@ def _read_answer[Reply](
         match event:
             case {"answer": answer, **others} if not others:
                 return parse_answer(answer)
+            case {"limit": limit, **others} if not others:
+                return _parse_limit(limit)
             case {"tool_call": call, **others} if not others:
                 listener.on_tool_call(_parse_tool_call(call))
             case {"usage": value, **others} if not others:
@@ -274,6 +286,17 @@ def _read_answer[Reply](
             case _:
                 raise UnusableAnswer(f"Unknown event: {line[:200]!r}")
     return None
+
+
+def _parse_limit(value: Any) -> ClaudeLimit:
+    match value:
+        case {
+            "kind": str() | None as kind,
+            "resets_at": int() | float() | None as resets_at,
+            **others,
+        } if not others:
+            return ClaudeLimit(kind, resets_at)
+    raise UnusableAnswer(f"Unknown limit: {value}")
 
 
 def _parse_tool_call(value: Any) -> ToolCall:

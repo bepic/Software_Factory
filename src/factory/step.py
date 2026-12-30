@@ -7,7 +7,7 @@ import psycopg
 
 from factory.clock import AwakeClock
 from factory.config import Config
-from factory.ledger import NextJob, Result
+from factory.ledger import ClaudeLimit, NextJob, Result
 from factory.processes import Answer
 from factory.workspace import Workspace
 
@@ -27,6 +27,14 @@ class RunRejected(Exception):
 
 class Interrupted(Exception):
     """The computer slept during the step, which then ended without a result."""
+
+
+class StoppedAtLimit(Exception):
+    """A Claude limit ended the step without a result."""
+
+    def __init__(self, reason: str, limit: ClaudeLimit) -> None:
+        super().__init__(reason)
+        self.limit = limit
 
 
 @dataclass

@@ -42,6 +42,8 @@ def main() -> None:
     process.wait()
     if stream.answer is None:
         write_problem(f"Claude Code gave no answer: {stream.problem}")
+        if stream.refusal is not None:
+            write_event("limit", _describe_limit(stream.refusal))
         sys.exit(1)
     if arguments.plan:
         stream.answer["session"] = stream.session
@@ -91,6 +93,15 @@ def build_command(arguments: argparse.Namespace, session: str | None) -> list[st
     return command
 
 
+def _describe_limit(refusal: dict[str, Any]) -> dict[str, Any]:
+    resets_at = refusal.get("resetsAt")
+    return {
+        "kind": refusal.get("rateLimitType"),
+        # A time in another form is as good as none, and must not lose the work.
+        "resets_at": resets_at if isinstance(resets_at, int | float) else None,
+    }
+
+
 @dataclass
 class ClaudeStream:
     """Follows Claude Code's events, passing on usage and tool calls."""
@@ -101,6 +112,8 @@ class ClaudeStream:
     session: str | None = None
     problem: str = "it stopped without a result"
     limit_hit: str | None = None
+    # The last message about a limit, if it says that Claude refuses to go on.
+    refusal: dict[str, Any] | None = None
     steps: dict[str, dict[str, Any]] = field(default_factory=dict)
     open_calls: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -151,6 +164,7 @@ class ClaudeStream:
                 )
 
     def _read_limit(self, limit: dict[str, Any]) -> None:
+        self.refusal = limit if limit["status"] == "rejected" else None
         if limit["status"] != "allowed":
             used = limit.get("utilization")
             self.limit_hit = limit["status"] + (f", used {used}" if used else "")

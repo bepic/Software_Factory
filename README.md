@@ -76,8 +76,12 @@ The status page is at <http://127.0.0.1:8300>, on your computer only. It is writ
 again after every step.
 
 If `./factory run` is killed, run it again and it carries on. The interrupted work
-of the test writer and the lead is kept. The agents, their models and their limits
-are in `factory.toml`, and their instructions are in `agents/`.
+of the test writer and the lead is kept. At a Claude limit, the factory stops, and
+`./factory check-work` says until when it waits. After that, `./factory run` goes on
+with the same files.
+
+The agents, their models and their limits are in `factory.toml`, and their
+instructions are in `agents/`.
 
 ### Hidden examples
 
