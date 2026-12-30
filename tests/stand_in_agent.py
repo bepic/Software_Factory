@@ -27,6 +27,7 @@ def main() -> None:
             "task": task,
             "environment": sorted(os.environ),
             "id": os.getpid(),
+            "folder": os.environ.get("PWD"),
         }
         file.write(json.dumps(entry) + "\n")
     turns = json.loads((folder / "script.json").read_text()).get(stage, [])

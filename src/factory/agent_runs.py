@@ -91,6 +91,8 @@ def describe_command(
     settings = config.agents[name]
     environment = environment_for_agents(config.agent_user, settings.sign_in)
     environment["FACTORY_RUN_ID"] = str(run_id)
+    # Opencode opens the folder named here rather than the one it is started in.
+    environment["PWD"] = str(directory)
     return AgentCommand(
         command=settings.command,
         directory=directory,

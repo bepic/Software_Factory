@@ -184,6 +184,15 @@ def test_a_reviewer_that_edits_code_is_blocked(story):
     assert story.list_stages()[-1] == ("reviewing", 0, "blocked")
 
 
+def test_every_agent_is_told_to_open_the_storys_folder(story):
+    """The reviewer opens the installed factory, where the change is missing."""
+    story.run()
+
+    folder = story.config.worktrees / f"story-{story.list_jobs()[0]['story_id']}"
+    for stage in ("architecture_check", "test_writing", "building", "reviewing"):
+        assert [task["folder"] for task in story.list_tasks(stage)] == [str(folder)]
+
+
 def test_a_rejected_review_goes_back_to_the_lead(story):
     better = {"write": {"calculator.py": "# Adds\n" + ADD}}
     story.run(
