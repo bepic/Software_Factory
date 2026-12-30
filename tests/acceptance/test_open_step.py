@@ -214,7 +214,9 @@ def test_the_steps_of_every_story_are_listed_one_per_row(factory):
         bring_into_state(factory, "architecture_check", state)
 
     elements = read_elements(factory)
-    paths = [element for element in elements if element.is_path()]
+    # The first list is in the card "Factory health", which has tests of its own.
+    fold, *paths = [element for element in elements if element.is_path()]
+    assert "no trouble" in fold.read_text()
     assert len(paths) == 5
     for path in paths:
         rows = list_child_elements(path)

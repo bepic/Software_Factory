@@ -92,9 +92,8 @@ def run_with_a_sleep(story, logins):
     try:
         wait_until((story.folder / "reached").exists)
         process.send_signal(signal.SIGSTOP)
-        asleep = [process.pid, *list_descendants(process.pid)]
-        for number in asleep:
-            os.kill(number, signal.SIGSTOP)
+        os.kill(process.pid, signal.SIGSTOP)
+        asleep = [process.pid, *filter(freeze, list_descendants(process.pid))]
         time.sleep(SECONDS_ASLEEP)
         (story.folder / "released").touch()
         for number in asleep:
@@ -104,6 +103,15 @@ def run_with_a_sleep(story, logins):
         process.kill()
         process.wait()
     assert exit_code == 0
+
+
+def freeze(process_id):
+    """Freeze a program that the factory started. False if it has already ended."""
+    try:
+        os.kill(process_id, signal.SIGSTOP)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def list_descendants(process_id):
