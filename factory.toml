@@ -107,7 +107,7 @@ command = [
     "--model", "{model}",
     "--instructions", "{settings_folder}/agents/reviewer.md",
 ]
-time_limit_seconds = 900
+time_limit_seconds = 1800
 cost_cap_usd = 4
 can_change = []
 cannot_change = []
