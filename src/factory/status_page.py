@@ -422,13 +422,19 @@ def _show_health(done: Rows, blocked: int) -> str:
     )
 
 
-def _find_troubles(story: dict[str, Any]) -> dict[str, list[str]]:
-    """Return the sentences about what went wrong, by the stage where it did."""
-    found: dict[str, list[str]] = {}
-    for attempt in story["attempts"]:
-        if sentence := describe_trouble(attempt):
-            found.setdefault(attempt["stage"], []).append(sentence)
-    return found
+def _find_troubles(story: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return each stage where something went wrong and what did, oldest first."""
+    return [
+        (attempt["stage"], sentence)
+        for attempt in story["attempts"]
+        if (sentence := describe_trouble(attempt))
+    ]
+
+
+def _list_broken_stages(story: dict[str, Any]) -> list[str]:
+    """List the stages where a story had trouble, once each, in their usual order."""
+    broken = {stage for stage, _ in _find_troubles(story)}
+    return [stage for stage in STEP_NAMES if stage in broken]
 
 
 def _count_noun(stories: int) -> str:
@@ -459,12 +465,10 @@ def _show_told(story: dict[str, Any], later: Rows, is_first: bool) -> str:
     troubles = _find_troubles(story)
     lines, link = ["It ran without trouble."], ""
     if troubles:
-        steps = ", ".join(
-            STEP_NAMES[stage] for stage in STEP_NAMES if stage in troubles
-        )
+        steps = ", ".join(STEP_NAMES[stage] for stage in _list_broken_stages(story))
         lines = [
             f"Broke at: {steps}.",
-            *(sentence for sentences in troubles.values() for sentence in sentences),
+            *(sentence for _, sentence in troubles),
             f"Extra cost: {_describe_extra_cost(story)}",
             _describe_since(later),
         ]
@@ -512,7 +516,7 @@ def _show_broken_steps(stories: Rows) -> str:
     """Show at which steps these stories had trouble, closed at first."""
     rows = ""
     for stage, name in STEP_NAMES.items():
-        count = sum(stage in _find_troubles(story) for story in stories)
+        count = sum(stage in _list_broken_stages(story) for story in stories)
         shown = f"{TROUBLE_MARK} {_count_noun(count)}" if count else "no trouble"
         rows += f"<li><span>{name}</span> <span>{shown}</span></li>"
     return (
