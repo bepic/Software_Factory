@@ -10,7 +10,6 @@ from factory.ledger import (
     RUN_WAS_INTERRUPTED,
     count_interruptions,
     count_restarts,
-    find_newest_allowance,
     find_wait,
     read_rows,
 )
@@ -26,8 +25,8 @@ class Status:
     runner_is_on: bool
     # The Claude limit that the factory waits for.
     wait: dict[str, Any] | None
-    # The newest report of how full the Claude allowance is.
-    allowance: dict[str, Any] | None
+    # Every report of how full the Claude allowance is, the newest last.
+    allowance_reports: Rows
     approved_work: Rows
     proposals: Rows
     examples_to_confirm: Rows
@@ -59,7 +58,7 @@ def read_status(connection: psycopg.Connection) -> Status:
             viewed_at=viewed_at,
             runner_is_on=read_rows(connection, RUNNER_IS_ON)[0]["is_on"],
             wait=find_wait(connection),
-            allowance=find_newest_allowance(connection),
+            allowance_reports=read_rows(connection, ALLOWANCE_REPORTS),
             approved_work=read_rows(connection, APPROVED_WORK),
             proposals=read_rows(connection, PROPOSALS),
             examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),
@@ -90,6 +89,8 @@ def _add_attempts(connection: psycopg.Connection, stories: Rows) -> None:
             attempt for attempt in attempts if attempt["story_id"] == story["story_id"]
         ]
 
+
+ALLOWANCE_REPORTS = "select * from factory.allowance order by id"
 
 RUNNER_IS_ON = """
 select exists (
@@ -207,6 +208,9 @@ where flag.resolved_at is null order by flag.id
 DONE = f"""
 select state.story_id, state.name, state.stage, state.state, state.fix_round,
     state.merged, event.happened_at,
+    (select min(job_event.happened_at) from factory.job_event
+     join factory.job on job.id = job_event.job_id
+     where job.story_id = state.story_id and to_state = 'claimed') as began_at,
     (select evidence ->> 'pull_request' from factory.verdict
      join factory.job on job.id = verdict.job_id
      where job.story_id = state.story_id and evidence ? 'pull_request'

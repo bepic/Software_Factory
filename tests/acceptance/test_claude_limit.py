@@ -37,7 +37,7 @@ from factory.workspace import run_git
 
 FIRST_STEP = "architecture_check"
 HEADING = "What we are building and why"
-COUNTS = "0 waiting on you 0 blocked 0 running 1 queued"
+SENTENCE = "Nothing is running. 1 story is queued. Nothing waits for you."
 # The architect also does the last step of a story.
 LAST_STEP = {"architecture_record": [{"say": [ANSWER]}]}
 NESTED = {"five_hour": {"utilization": 1, "status": "rejected"}}
@@ -270,7 +270,7 @@ def test_the_wait_ends_by_itself(story, logins, monkeypatch):
     work = "Work: Check against decisions of Add numbers\n"
     wait_until(lambda: ask_for_work(story, logins) == work)
     page = ShownPage(load_source(story)).read_shown()
-    assert f"{COUNTS} {HEADING}" in page
+    assert f"{SENTENCE} {HEADING}" in page
     assert "The runner is off." in page
     run_to_the_end(story, logins)
     assert story.list_stages()[-1] == MERGED
@@ -305,7 +305,7 @@ def test_the_page_shows_the_wait_below_the_counts(
     else:
         lines = [f"It resets {show_time(reset)}. Then the work goes on by itself."]
     expected = [
-        f"{COUNTS} Waiting for your {name}Claude limit {line} {HEADING}"
+        f"{SENTENCE} Waiting for your {name}Claude limit {line} {HEADING}"
         for line in lines
     ]
     # First the page that the factory left, then one written while it is off.

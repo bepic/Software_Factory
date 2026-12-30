@@ -51,8 +51,9 @@ BOLD_LINES = {
 # All words of the page while no story is opened. The list of changes is left out, and
 # STEPS stands for the seven steps and CARD for the words of the card.
 WHOLE_PAGE = """
-Factory status Written TIME CARD
-2 waiting on you 5 blocked 1 running 1 queued
+Factory status Written TIME
+1 story is running. 1 story is queued.
+2 questions wait for you. 5 things are blocked. CARD
 What we are building and why
 Your goals, the efforts that work toward them, and all their stories.
 Tap a story to open it.
@@ -122,7 +123,7 @@ CARD = re.compile(
     r"(?:✓|Opener|Teapot|no trouble|older|newest|[:,·]|\s)+ Which part breaks "
     r"Check against decisions:? no trouble Write tests:? no trouble "
     r"Build:? no trouble Review:? no trouble Pull request and demo:? no trouble "
-    r"Merge:? no trouble Record what changed:? no trouble(?= 2 waiting on you)"
+    r"Merge:? no trouble Record what changed:? no trouble(?= What we are)"
 )
 STEPS_SHOWN = re.compile(
     r"Check against decisions: .*? Record what changed: still to come"
@@ -287,7 +288,7 @@ def test_a_story_opens_however_old_it_is(factory, is_old_browser):
 
 @pytest.mark.parametrize("name", BOLD_LINES)
 def test_an_opened_story_is_all_that_is_shown(busy_factory, name):
-    """The counts, the map, a table or another entry stays in view."""
+    """The sentence, the map, a table or another entry stays in view."""
     page = load_page(busy_factory)
 
     entry_id = find_entry_id(page, name)

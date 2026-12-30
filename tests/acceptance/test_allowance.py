@@ -8,11 +8,12 @@ The table is `allowance`. Its columns can have any names, and a report can be on
 or one row for each allowance. The tests look for these values in it: the share as a
 number with decimals, such as 0.01, both times as timestamps, and the id of the run.
 
-On the page, each line is in an element of its own that starts a new line: a <div>, a
-<p>, or something with `display: block`, `flex` or `grid`.
+plan_card.py says how the tests read the card on the page. Its numbers and times are
+checked in test_plan_left.py.
 """
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -35,11 +36,22 @@ from claude_limits import (
     use_claude,
 )
 from interruptions import run_to_the_end
+from plan_card import (
+    ANY_PACE,
+    BARS,
+    COPILOT,
+    REFILLED,
+    TITLE,
+    find_card,
+    list_lines,
+    read_card,
+    show_clock,
+    show_refill,
+)
 from project import WRITE_CODE, WRITE_TEST, run_command
 from shown_page import ShownPage
 from styled_page import StyledPage
 from test_interrupted_step import MERGED
-from test_open_step import INLINE_TAGS
 from test_step_line import load_source
 from test_story_opens_from_the_map import find_entry_id
 
@@ -47,9 +59,10 @@ from factory import ledger
 from factory.planning import hold_conversation
 
 HEADING = "What we are building and why"
-ALL_DONE = "0 waiting on you 0 blocked 0 running 0 queued"
-ONE_QUEUED = "0 waiting on you 0 blocked 0 running 1 queued"
-NAMES = {"five_hour": "5 hours", "seven_day": "Week"}
+ALL_DONE = "Nothing is running. Nothing waits for you."
+ONE_QUEUED = "Nothing is running. 1 story is queued. Nothing waits for you."
+# This card is only there once a story has finished.
+HEALTH = r"(?:Factory health .* Record what changed no trouble )?"
 TOO_COSTLY = NO_ANSWER | {"modelUsage": ANSWER["modelUsage"], "total_cost_usd": 1.5}
 GOOD = {"utilization": 0.9, "resetsAt": REAL_MESSAGE["resetsAt"], "status": "allowed"}
 # What the story calls missing or odd. Nobody has seen Claude send one of these.
@@ -104,23 +117,40 @@ def list_moments(row):
     return {value for value in row if isinstance(value, datetime)}
 
 
+def find_refill(window):
+    """Return the words for when this allowance refills."""
+    refill = datetime.fromtimestamp(window["resetsAt"]).astimezone()
+    return show_refill(refill, datetime.now().astimezone())
+
+
 def describe(kind, window):
-    share = round(window["utilization"] * 100)
-    return f"{NAMES[kind]}: {share}% used, resets {show_time(window['resetsAt'])}"
+    """Return a pattern for what the page says about an allowance."""
+    left = 100 - round(window["utilization"] * 100)
+    if left == 0:
+        return re.escape(f"{BARS[kind]} Used up {find_refill(window)}")
+    start = re.escape(f"{BARS[kind]} {left}% left {find_refill(window)}")
+    return f"{start} {ANY_PACE}"
+
+
+def list_report_lines(started):
+    """List how the page may say when a report came in since then."""
+    minutes = int((datetime.now(UTC) - started).total_seconds() // 60) + 2
+    moments = [started.astimezone() + timedelta(minutes=n) for n in range(minutes)]
+    return [
+        f"Reported {moment.strftime('%a %b %-d')} at {clock}."
+        for moment in moments
+        # The story doesn't say whether this line leaves out ":00" too.
+        for clock in (show_clock(moment), moment.strftime("%-I:%M %p"))
+    ]
 
 
 def assert_shown(source, before, lines, started):
-    """Check that only these lines stand between this text and the first section."""
-    passed = datetime.now(UTC) - started
-    minutes = range(int(passed.total_seconds() // 60) + 2)
-    expected = [
-        " ".join([before, f"Claude allowance, reported {moment}", *lines, HEADING])
-        for moment in (show_time(started + timedelta(minutes=n)) for n in minutes)
-    ]
+    """Check that the card has only these lines, and stands in its place."""
+    reported = "|".join(map(re.escape, list_report_lines(started)))
+    card = " ".join([TITLE, *lines, f"(?:{reported})", re.escape(COPILOT)])
+    pattern = f"{re.escape(before)} {HEALTH}{card} {HEADING}"
     page = ShownPage(source).read_shown()
-    assert any(text in page for text in expected), (
-        f"No {expected[0]!r} in: {page[:700]}"
-    )
+    assert re.search(pattern, page), f"No {pattern!r} in: {page[:1500]}"
 
 
 def test_every_report_is_kept_with_its_run_and_time(
@@ -260,8 +290,8 @@ def test_a_report_without_any_allowance_is_not_kept(
     assert story.list_stages()[-1] == MERGED
     assert len(story.list_tasks("architecture_check")) == 1
     page = ShownPage(load_source(story)).read_shown()
-    assert f"{ALL_DONE} {HEADING}" in page
-    assert "Claude allowance" not in page
+    assert f"{ALL_DONE} Factory health" in page, page[:500]
+    assert TITLE not in page
 
 
 @pytest.mark.parametrize("shares", [(0.01, 0.07), (0.126, 0.584), (0.996, 0.29)])
@@ -280,8 +310,8 @@ def test_the_page_shows_the_newest_report(story, logins, monkeypatch, shares):
         assert_shown(source, ALL_DONE, lines, started)
 
 
-@pytest.mark.parametrize("kind", NAMES)
-def test_an_allowance_missing_in_the_newest_report_has_no_line(
+@pytest.mark.parametrize("kind", BARS)
+def test_an_allowance_missing_in_the_newest_report_has_no_bar(
     story, logins, monkeypatch, kind
 ):
     """The missing allowance is filled in from an older report, or shown empty."""
@@ -294,16 +324,15 @@ def test_an_allowance_missing_in_the_newest_report_has_no_line(
     assert_shown(load_source(story), ALL_DONE, [describe(kind, window)], started)
 
 
-@pytest.mark.parametrize("passed_kind", NAMES)
+@pytest.mark.parametrize("passed_kind", BARS)
 def test_a_passed_reset_hides_the_old_percentage(
     story, logins, monkeypatch, passed_kind
 ):
     """After a reset, the page still says how full the allowance was before."""
-    windows = {kind: fill(0.44) for kind in NAMES}
+    windows = {kind: fill(0.44) for kind in BARS}
     windows[passed_kind] = fill(0.55, -HOUR)
     lines = {kind: describe(kind, window) for kind, window in windows.items()}
-    reset = show_time(windows[passed_kind]["resetsAt"])
-    lines[passed_kind] = f"{NAMES[passed_kind]}: reset {reset}, no newer report yet"
+    lines[passed_kind] = re.escape(f"{BARS[passed_kind]} {REFILLED}")
     started = datetime.now(UTC)
 
     run_with_reports(story, logins, monkeypatch, report(**windows))
@@ -339,48 +368,44 @@ def test_during_a_wait_the_lines_stand_below_it(story, logins, monkeypatch, has_
 
 
 @pytest.mark.parametrize("is_dark", [False, True], ids=["light", "dark"])
-def test_the_lines_are_small_and_grey(story, logins, monkeypatch, is_dark):
-    """The lines look like something that needs the owner, or run into one another."""
+def test_the_lines_can_be_read_at_a_glance(story, logins, monkeypatch, is_dark):
+    """A line is tiny, looks like something to tap, or runs into the next one."""
     passed, week = fill(0.44, -HOUR), fill(0.07, 4 * DAY)
     told = report(five_hour=passed, seven_day=week)
 
     run_with_reports(story, logins, monkeypatch, told)
 
     page = StyledPage(load_source(story), is_dark=is_dark)
-    [body] = [element for element in page.elements if element.tag == "body"]
-    [holders] = page.find_holders(r"Claude allowance, .* Week: 7% used, [^:]*:\d+")
-    for holder in holders:
-        assert page.read_font_size(holder) < page.read_font_size(body)
-        color = page.read_text_color(holder)
-        assert color != page.read_text_color(body)
-        # The page's grays differ by up to 27 here, and its two blues by over 100.
-        assert color[2] - color[0] < 60
-    lines = [
-        element.read_text()
-        for element in page.shown
-        if element.tag not in INLINE_TAGS
-        or page.read(element, "display") in ("block", "flex", "grid")
-    ]
-    reset = show_time(passed["resetsAt"])
-    assert f"5 hours: reset {reset}, no newer report yet" in lines
-    assert describe("seven_day", week) in lines
+    assert "This week 93% left" in read_card(page)
+    inside = find_card(page).list_elements()
+    for holder in page.list_text_holders():
+        if holder in inside:
+            assert page.read_font_size(holder) >= 14, holder.read_text()
+            # The page's grays differ by up to 27 here, and its two blues by over 100.
+            red, _, blue = page.read_text_color(holder)
+            assert blue - red < 60, holder.read_text()
+    lines = list_lines(page)
+    for line in (REFILLED, find_refill(week), COPILOT):
+        assert line in lines
+    assert any(re.fullmatch(ANY_PACE, line) for line in lines)
+    assert any(re.fullmatch(r"Reported [^.]* [AP]M\.", line) for line in lines)
 
 
-def test_the_lines_are_hidden_while_a_story_is_opened(story, logins, monkeypatch):
-    """The lines stand above a story that the owner reads."""
+def test_the_card_is_hidden_while_a_story_is_opened(story, logins, monkeypatch):
+    """The card stands above a story that the owner reads."""
     run_with_reports(story, logins, monkeypatch, report(five_hour=fill(0.44)))
 
     page = ShownPage(load_source(story))
-    assert "Claude allowance, reported" in page.read_shown()
+    assert "Next few hours 56% left" in page.read_shown()
     opened = page.read_shown(find_entry_id(page, "Add numbers"))
-    assert "Claude allowance" not in opened
-    assert "44% used" not in opened
+    assert TITLE not in opened
+    assert "56% left" not in opened
 
 
 def test_a_full_allowance_stops_nothing(story, logins, monkeypatch, test_ledger):
     """The factory waits, or skips a second try, because a report says 100%."""
     use_claude(story, monkeypatch, "architect")
-    full = {kind: fill(1) | {"status": "rejected"} for kind in NAMES}
+    full = {kind: fill(1) | {"status": "rejected"} for kind in BARS}
     told = [TOKENS, report(**full)]
     story.write_script(
         architecture_check=[

@@ -360,14 +360,6 @@ def find_wait(connection: psycopg.Connection) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def find_newest_allowance(connection: psycopg.Connection) -> dict[str, Any] | None:
-    """Return the newest report of how full the Claude allowance is, if there is one."""
-    rows = read_rows(
-        connection, "select * from factory.allowance order by id desc limit 1"
-    )
-    return rows[0] if rows else None
-
-
 def _list_requeuings(job_id: str) -> str:
     """Return the query for each time that a claimed job went back into the queue."""
     return (
