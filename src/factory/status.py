@@ -6,7 +6,7 @@ from typing import Any
 
 import psycopg
 
-from factory.ledger import read_rows
+from factory.ledger import count_interruptions, read_rows
 
 CHANGES_SHOWN = 40
 
@@ -93,7 +93,9 @@ SUM_COSTS = """select sum(charged_cost_usd) as charged_usd,
             as subscription_usd,
         count(*) filter (where outcome is not null and case billing
             when 'subscription' then estimated_cost_usd else charged_cost_usd
-            end is null) as runs_without_cost
+            end is null) as runs_without_cost,
+        -- All runs of one job have the same.
+        min(billing) as billing
     from factory.run"""
 
 # Goals, efforts and stories with their newest text and parent. An entity is created
@@ -156,9 +158,10 @@ join lateral (select * from factory.verdict where job_id = state.job_id
 where state.state in ('blocked', 'waiting_on_owner') order by verdict.recorded_at
 """
 
-RUNNING = """
+RUNNING = f"""
 select state.story_id, state.name, state.stage, state.state, state.fix_round,
-    state.claimed_at, agent.name as agent
+    state.claimed_at, agent.name as agent,
+    {count_interruptions("state.job_id")} as interruptions
 from factory.story_state state
 left join factory.run on run.job_id = state.job_id and run.outcome is null
 left join factory.entity agent on agent.id = run.agent_id
@@ -212,7 +215,8 @@ select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
         where job_id = job.id and to_state = 'claimed'
     ) as duration,
     answer.result as answer, answer.reason as answer_reason,
-    cost.subscription_usd, cost.charged_usd
+    cost.subscription_usd, cost.charged_usd, cost.runs_without_cost, cost.billing,
+    {count_interruptions("job.id")} as interruptions
 from factory.job
 join factory.verdict on verdict.job_id = job.id and verdict.given_by_id is null
 left join factory.run on run.id = verdict.run_id

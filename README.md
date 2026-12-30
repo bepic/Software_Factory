@@ -62,6 +62,7 @@ what it could reach.
 ```sh
 ./factory plan "Factory"         # talk to the planner
 ./factory run                    # do every queued job, then stop
+./factory check-work             # say whether a run would find work
 ./factory approve p12            # items are on the status page
 ./factory decline j7 "Too slow"
 ./factory change j7 "Shorter names"  # only for a question about size
@@ -74,9 +75,9 @@ note with `approve` is only a remark.
 The status page is at <http://127.0.0.1:8300>, on your computer only. It is written
 again after every step.
 
-If `./factory run` is killed, run it again and it carries on. The agents, their
-models and their limits are in `factory.toml`, and their instructions are in
-`agents/`.
+If `./factory run` is killed, run it again and it carries on. The interrupted work
+of the test writer and the lead is kept. The agents, their models and their limits
+are in `factory.toml`, and their instructions are in `agents/`.
 
 ### Hidden examples
 

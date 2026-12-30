@@ -19,7 +19,8 @@ from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
 from factory.planning import hold_conversation
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
 from factory.size_answer import CHANGE_OPENING
-from factory.status_page import write_status_page
+from factory.status import RUNNER_IS_ON
+from factory.status_page import STEP_NAMES, write_status_page
 from factory.step import CannotContinue
 
 
@@ -59,6 +60,7 @@ def read_arguments() -> argparse.Namespace:
     plan = add("plan", plan_work, "shape the next piece of work with the planner")
     plan.add_argument("workstream", help="what its cost counts towards")
     add("run", run_jobs, "do every queued job, then stop")
+    add("check-work", check_work, "say whether a run would find work")
     add("status", show_status, "open the status page and mark it as seen")
     for name, text in (("approve", "approve"), ("decline", "decline")):
         command = add(name, decide, f"{text} an item on the status page")
@@ -101,6 +103,18 @@ def run_jobs(arguments: argparse.Namespace) -> None:
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as connection:
         done = run_until_idle(connection, config)
     print(f"Jobs done: {done}")
+
+
+def check_work(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        # Only looks, because taking the runner's name could stop a real start.
+        if ledger.read_rows(owner, RUNNER_IS_ON)[0]["is_on"]:
+            print("Already running.")
+        elif work := ledger.find_work(owner, config.runner_name):
+            print(f"Work: {STEP_NAMES[work['stage']]} of {work['name']}")
+        else:
+            print("No work.")
 
 
 def plan_work(arguments: argparse.Namespace) -> None:

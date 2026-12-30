@@ -13,6 +13,9 @@ from psycopg.types.json import Jsonb
 from factory.notes import clean_notes
 from factory.story_parts import remove_owner_parts
 
+# What requeue_interrupted_jobs in the database writes on a run that it closes.
+RUN_WAS_INTERRUPTED = "The runner stopped during this run"
+
 
 class NotInLedger(Exception):
     """The ledger has nothing by that id or name."""
@@ -51,6 +54,14 @@ class ToolCall:
     target: str
     result_characters: int
     failed: bool
+
+
+@dataclass(frozen=True)
+class Interruptions:
+    """How often a job was interrupted, and whether its last run did nothing wrong."""
+
+    count: int
+    may_keep_files: bool
 
 
 @dataclass(frozen=True)
@@ -296,6 +307,43 @@ def requeue_interrupted_jobs(
     return _call(connection, "requeue_interrupted_jobs", claimed_by=claimed_by)
 
 
+def count_interruptions(job_id: str) -> str:
+    """Return the query that counts how often a job went back into the queue."""
+    return (
+        f"(select count(*) from factory.job_event where job_id = {job_id} "
+        "and from_state = 'claimed' and to_state = 'queued')"
+    )
+
+
+def read_interruptions(connection: psycopg.Connection, job_id: int) -> Interruptions:
+    [row] = read_rows(
+        connection,
+        f"select {count_interruptions('job.id')} as count, coalesce(("
+        "select outcome = 'succeeded' or failure_reason = %s from factory.run "
+        "where job_id = job.id order by id desc limit 1), false) as may_keep_files "
+        "from factory.job where id = %s",
+        [RUN_WAS_INTERRUPTED, job_id],
+    )
+    return Interruptions(**row)
+
+
+def find_work(connection: psycopg.Connection, claimed_by: str) -> dict[str, Any] | None:
+    """Return the stage and story that a runner with this name would do first."""
+    rows = read_rows(
+        connection,
+        "select job.stage, story.name from factory.job "
+        "join factory.entity story on story.id = job.story_id "
+        "where (job.state = 'claimed' and job.claimed_by = %s) "
+        "or (job.state = 'queued' and ("
+        f"{count_interruptions('job.id')} > 0 or not exists ("
+        "select from factory.drift_flag flag "
+        "where flag.story_id = job.story_id and flag.resolved_at is null))) "
+        "order by job.id limit 1",
+        [claimed_by],
+    )
+    return rows[0] if rows else None
+
+
 def find_entity(connection: psycopg.Connection, kind: str, name: str) -> int:
     row = connection.execute(
         "select id from factory.entity where kind = %s and name = %s", [kind, name]
@@ -359,7 +407,10 @@ def list_story_states(connection: psycopg.Connection) -> list[dict[str, Any]]:
         "select state.*, "
         "(select commit_sha from factory.job where job.story_id = state.story_id "
         " and commit_sha is not null order by id desc limit 1) as commit_sha, "
-        "state.stage in ('merging', 'architecture_record') as merging "
+        "state.stage in ('merging', 'architecture_record') as merging, "
+        # A queued job has only been claimed before if it was interrupted.
+        "state.state = 'claimed' or (state.state = 'queued' and "
+        f"{count_interruptions('state.job_id')} > 0) as in_progress "
         "from factory.story_state state order by state.story_id",
     )
 

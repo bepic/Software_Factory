@@ -14,15 +14,21 @@ from factory.processes import (
     Answer,
     LimitReached,
     Listener,
+    MissingAnswer,
     UnusableAnswer,
     environment_for_agents,
     parse_verdict,
     run_agent,
 )
-from factory.step import RunRejected, Step
+from factory.step import Interrupted, RunRejected, Step
 from factory.workspace import LeftBranch, matches_any
 
 ANSWER_ATTEMPTS = 2
+ABOUT_UNFINISHED_WORK = (
+    "An earlier run of this step was interrupted. These files are its unfinished "
+    "work. Nobody has checked them, and a file can be half-written. Read each one. "
+    "Keep what is right, and change or delete the rest."
+)
 
 
 @dataclass(frozen=True)
@@ -36,8 +42,13 @@ class Work:
 def ask_agent(step: Step, agent_name: str, **details: Any) -> Work:
     """Run an agent, giving it a second try if its answer makes no sense."""
     for attempt in range(1, ANSWER_ATTEMPTS + 1):
+        task = step.context | details
+        # The second try finds none, because the first one took them.
+        if files := step.workspace.bring_back_unfinished():
+            unfinished = {"about": ABOUT_UNFINISHED_WORK, "files": files}
+            task["unfinished_work"] = unfinished
         try:
-            return _run_once(step, agent_name, step.context | details)
+            return _run_once(step, agent_name, task)
         except UnusableAnswer:
             if attempt == ANSWER_ATTEMPTS:
                 raise
@@ -79,6 +90,9 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
         ledger.finish_run(step.connection, step.run_id, "failed", str(problem))
         raise RunRejected(str(problem)) from problem
     except UnusableAnswer as problem:
+        if isinstance(problem, MissingAnswer) and step.clock.has_slept():
+            # Putting the step back in the queue also closes this run.
+            raise Interrupted(str(problem)) from problem
         ledger.finish_run(step.connection, step.run_id, "failed", str(problem))
         raise
     ledger.finish_run(step.connection, step.run_id, "succeeded")
@@ -112,12 +126,13 @@ def listen(connection: psycopg.Connection, run_id: int) -> Listener:
     )
 
 
+def may_change(settings: AgentSettings, path: str) -> bool:
+    return matches_any(path, settings.can_change) and not matches_any(
+        path, settings.cannot_change
+    )
+
+
 def _refuse_forbidden_changes(changes: list[str], settings: AgentSettings) -> None:
-    forbidden = [
-        path
-        for path in changes
-        if not matches_any(path, settings.can_change)
-        or matches_any(path, settings.cannot_change)
-    ]
+    forbidden = [path for path in changes if not may_change(settings, path)]
     if forbidden:
         raise RunRejected(f"Changed files it may not change: {', '.join(forbidden)}")

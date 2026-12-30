@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 
 from factory.factory_sentences import find_factory_sentence
+from factory.interruptions import describe_interruptions, describe_missing_cost
 from factory.size_answer import find_change
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.story_parts import find_unusable_parts
@@ -729,10 +730,16 @@ def _show_attempt(number: int, attempt: dict[str, Any], is_newest: bool) -> str:
         f'<div class="attempt"><b>Attempt {number}: {ENDINGS[attempt["result"]]}</b> '
         f'<span class="soft">· {" · ".join(facts)}</span>{sentence}'
         f"<p>{escape(attempt['reason'])}</p>"
+        f"{_show_line(describe_interruptions(attempt))}"
         f"{_show_list(attempt['problems'])}{_show_explanation(attempt)}"
         f"{_show_notes(attempt)}{_show_answer(attempt)}"
-        f'<div class="soft">{_show_spent(attempt)}</div></div>'
+        f'<div class="soft">{_show_spent(attempt)}'
+        f"{_show_line(describe_missing_cost(attempt))}</div></div>"
     )
+
+
+def _show_line(text: str) -> str:
+    return f"<p>{escape(text)}</p>" if text else ""
 
 
 def _show_explanation(attempt: dict[str, Any]) -> str:
@@ -797,6 +804,8 @@ def _show_running(status: Status) -> list[str]:
     for job in status.running:
         agent = f"by the {_tidy(job['agent']).lower()}, " if job["agent"] else ""
         note = f"{agent}since {_show_time(job['claimed_at'])}"
+        if job["interruptions"]:
+            note += ", continued after an interruption"
         items.append(_show_entry(job, note, ORDER_UNDER_WAY))
     items += [_show_entry(job, "queued", ORDER_UNDER_WAY) for job in status.queued]
     if items and not status.runner_is_on:
