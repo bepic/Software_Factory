@@ -381,13 +381,25 @@ def count_interruptions(job_id: str) -> str:
 
     A Claude limit that stopped an agent before it used any tokens doesn't count.
     """
+    return _count_requeuings_except(
+        job_id,
+        "coalesce(input_tokens, 0) + coalesce(output_tokens, 0) "
+        "+ coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0) = 0",
+    )
+
+
+def count_restarts(job_id: str) -> str:
+    """Return the query that counts interruptions other than a Claude limit."""
+    return _count_requeuings_except(job_id, "true")
+
+
+def _count_requeuings_except(job_id: str, limited_run: str) -> str:
+    """Leave out each Claude limit whose run matches this condition."""
     return (
         f"((select count(*) from ({_list_requeuings(job_id)}) requeuing) - "
         "(select count(*) from factory.limit_wait "
         "join factory.run limited on limited.id = limit_wait.run_id "
-        f"where limited.job_id = {job_id} and coalesce(input_tokens, 0) "
-        "+ coalesce(output_tokens, 0) + coalesce(cache_read_tokens, 0) "
-        "+ coalesce(cache_write_tokens, 0) = 0))"
+        f"where limited.job_id = {job_id} and {limited_run}))"
     )
 
 
