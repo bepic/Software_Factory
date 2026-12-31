@@ -146,6 +146,23 @@ class Workspace:
         )
         return [name for name in names.split("\0") if name]
 
+    def list_uncommitted(self) -> dict[str, str]:
+        """Return git's letter for each file that differs from the last commit.
+
+        It writes nothing in git's folder, where an agent has no right to write.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            index = Path(folder) / "index"
+            self._git("read-tree", "HEAD", index=index)
+            changes = self._git(
+                *("diff", "--name-status", "--no-renames", "-z"), index=index
+            ).split("\0")
+            added = self._git(
+                *("ls-files", "--others", "--exclude-standard", "-z"), index=index
+            ).split("\0")
+        found = dict(zip(changes[1::2], changes[::2], strict=False))
+        return dict(sorted((found | {path: "A" for path in added if path}).items()))
+
     def commit(self, message: str) -> str:
         self._git("commit", "--quiet", "--message", message)
         return self._git("rev-parse", "HEAD").strip()

@@ -7,6 +7,7 @@ from typing import Any
 from factory import ledger
 from factory.agent_runs import ask_agent
 from factory.checks import (
+    find_style_problems,
     install,
     run_github_command,
     run_project_command,
@@ -14,13 +15,9 @@ from factory.checks import (
 )
 from factory.github import CHECKS_FAILED
 from factory.ledger import NextJob, Result
+from factory.new_tests import NO_TEST_WRITTEN, check_new_tests
 from factory.processes import CommandResult
-from factory.reports import (
-    NO_TEST_FAILS,
-    UnreadableReport,
-    explain_bad_first_failure,
-    list_broken,
-)
+from factory.reports import UnreadableReport, list_broken
 from factory.size_answer import find_requested_change, tell_lead, tell_reviewer
 from factory.step import (
     NO_FIX_ROUNDS_LEFT,
@@ -56,19 +53,17 @@ def write_tests(step: Step) -> Result:
     if work.answer.verdict != "passed":
         return ask_owner(step, work.answer)
     if not work.changes:
-        return _send_tests_back(step, ["No test was written"])
+        return _send_tests_back(step, [NO_TEST_WRITTEN])
     commit = step.workspace.commit(f"Test: {step.context['story_name']}")
     locked = step.workspace.hash_files(work.changes)
-    if not locked:
-        # Files were only deleted. With none to name, all existing tests would run.
-        return _refuse_tests(step, [NO_TEST_FAILS], commit)
     if has_passed:
         already_passing = _confirm_older_versions_pass(step, commit)
-    try:
-        _, cases = run_tests(step.config, step.workspace, list(locked))
-    except UnreadableReport as problem:
-        return _refuse_tests(step, [str(problem)], commit)
-    problems = explain_bad_first_failure(cases, already_passing) + _lint(step)
+    problems, cases = check_new_tests(
+        step.config,
+        step.workspace,
+        list(locked),
+        lambda case: case.name in already_passing,
+    )
     if problems:
         return _refuse_tests(step, problems, commit)
     return Result(
@@ -383,17 +378,4 @@ def _find_build_problems(step: Step) -> list[str]:
     problems += [f"{name} must pass and did not" for name in sorted(missing)]
     if result.exit_code != 0 and not problems:
         problems.append(f"The test command failed: {result.output}")
-    return problems + _lint(step)
-
-
-def _lint(step: Step) -> list[str]:
-    commands = step.config.commands
-    problems = []
-    for name, command in (
-        ("linter", commands.lint),
-        ("format check", commands.check_format),
-    ):
-        result = run_project_command(step.config, step.workspace, command)
-        if result.exit_code != 0:
-            problems.append(f"The {name} failed: {result.output}")
-    return problems
+    return problems + find_style_problems(step.config, step.workspace)
