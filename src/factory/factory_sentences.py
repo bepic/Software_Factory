@@ -24,6 +24,7 @@ PASSED = {
     "architecture_record": "The architect wrote down what changed.",
 }
 MERGED_IN_ROW = "It is in main. The factory you use changes only after your final yes."
+TRIED_WITH_ROW = "You try it at the end, together with the rest of the row."
 SENT_BACK = {
     "test_writing": (
         "The factory didn't accept the tests, so they went back to the test writer."
@@ -55,6 +56,8 @@ def find_factory_sentence(attempt: dict[str, Any]) -> str:
     match attempt["result"]:
         case "passed" if stage == "merging" and attempt["needs_final_yes"]:
             return MERGED_IN_ROW
+        case "passed" if stage == "demo" and attempt["is_tried_with_row"]:
+            return TRIED_WITH_ROW
         case "passed":
             return PASSED[stage]
         case "failed":

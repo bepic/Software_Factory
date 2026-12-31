@@ -116,6 +116,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0008_factory_change.sql",
         "0009_row.sql",
         "0010_final_yes.sql",
+        "0011_not_yet.sql",
     ]
     assert second == []
 

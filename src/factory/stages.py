@@ -185,7 +185,8 @@ def prepare_demo(step: Step) -> Result:
         "after": story["after"],
         "pull_request": (opened.output.splitlines() or [""])[-1],
     }
-    if story["demoable"]:
+    is_tried_with_row = ledger.is_tried_with_row(step.connection, step.story_id)
+    if story["demoable"] and not is_tried_with_row:
         return Result(
             "waiting_on_owner",
             "Ready to demo. Approve to merge, or decline to send it back.",
@@ -196,7 +197,9 @@ def prepare_demo(step: Step) -> Result:
         )
     return Result(
         "passed",
-        "Nothing to demo, so it can merge",
+        "In a row, the demo comes at the end, so it can merge"
+        if is_tried_with_row
+        else "Nothing to demo, so it can merge",
         evidence=evidence,
         commit_sha=step.start_commit,
         next_job=NextJob("merging", step.fix_round),
