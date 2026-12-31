@@ -28,6 +28,7 @@ ALLOWED = {
         "record_allowance",
         "record_drift",
         "record_example_result",
+        "record_factory_change",
         "record_result",
         "record_tool_call",
         "record_usage",
@@ -70,7 +71,14 @@ def test_an_agent_cannot_approve_its_own_proposal(agent, planning_run_id, person
 
 
 @pytest.mark.parametrize(
-    "table", ["example_outcome", "proposal", "proposal_source", "drift_flag"]
+    "table",
+    [
+        "example_outcome",
+        "proposal",
+        "proposal_source",
+        "drift_flag",
+        "factory_change",
+    ],
 )
 def test_an_agent_cannot_read_hidden_tables(agent, table):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
@@ -103,6 +111,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0005_explanation.sql",
         "0006_limit_wait.sql",
         "0007_allowance.sql",
+        "0008_factory_change.sql",
     ]
     assert second == []
 
