@@ -71,6 +71,7 @@ command = [
     "--tools", "Read,Glob,Grep,Edit,Write,Bash",
     "--allow", "Edit", "--allow", "Write",
     "--allow", "Bash(uv run pytest *)", "--allow", "Bash(uv run ruff *)",
+    "--allow", "Bash(factory-check-new-tests)",
 ]
 time_limit_seconds = 1200
 cost_cap_usd = 3

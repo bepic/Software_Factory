@@ -35,6 +35,10 @@ Also:
 After this the tests are locked. The lead can't change them, so a wrong test
 wastes the whole build.
 
+Before you answer, run `factory-check-new-tests`, without anything before or after
+it. It checks your files as the factory will. Correct every problem it names and run
+it again. The factory still checks by itself after your answer.
+
 Answer `passed` when the tests are ready. Answer `ask_owner` if the criteria
 can't be tested or contradict each other.
 
