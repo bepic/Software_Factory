@@ -1,9 +1,18 @@
 """`factory row` approves several new stories in one go, or none of them."""
 
 import pytest
+from final_yes import (
+    ASK,
+    approve,
+    end_question,
+    find_item,
+    pass_demo,
+    write_story_script,
+)
+from interruptions import run_to_the_end
 from project import run_command
 from story_rows import approve_row, describe, propose, read_heading, start_row
-from test_story_path import add_story, bring_into_state, finish_job, move_to
+from test_story_path import add_story, bring_into_state
 
 from factory import ledger
 
@@ -134,18 +143,19 @@ def test_a_row_has_at_least_two_stories(factory, logins):
 
 def test_a_second_row_waits_until_the_first_is_over(factory, logins):
     """A row opens beside another, or an ended story keeps its row open forever."""
+    write_story_script(factory, architecture_check=[ASK])
     start_row(factory, logins, "First", "Second")
     later = [propose(factory, "Third"), propose(factory, "Fourth")]
     assert_refused(factory, logins, *later)
 
-    move_to(factory, "building")
-    finish_job(factory, "waiting_on_owner", stage_if_approved="building")
-    factory.answer(approved=False)
+    run_to_the_end(factory, logins)
+    end_question(factory, logins, "First")
     assert_refused(factory, logins, *later)
-    # Merged, but its last step is still to come.
-    move_to(factory, "architecture_record")
+    run_to_the_end(factory, logins)
+    pass_demo(factory, logins, "Second")
+    # Every story is over, but the row still needs the final yes.
     assert_refused(factory, logins, *later)
-    finish_job(factory, "passed")
+    approve(factory, logins, find_item(factory))
 
     approve_row(factory, logins, *later)
     assert read_heading(factory, "Third").endswith("· queued, story 1 of 2 in a row")
