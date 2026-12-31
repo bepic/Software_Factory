@@ -26,7 +26,7 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run factory-sizes src | sed 's/^/::warning::/'
-      - run: uv run pytest -n auto
+      - run: uv run pytest -n auto --dist worksteal
       # Only root can start agents as another user.
       - run: sudo "$(which uv)" run --no-sync pytest tests/test_separation.py
 
