@@ -229,8 +229,10 @@ def test_the_list_of_refused_work_is_not_kept(story):
     """Notes about refused work are kept, or hide the factory's own problems."""
     passes_already = "def test_new():\n    assert True\n"
     bad_test = {"write": {"tests/acceptance/test_new.py": passes_already}}
+    # The second attempt finds the refused file in its folder again.
+    good_test = WRITE_TEST | {"shell": "rm -f tests/acceptance/test_new.py"}
     story.run(
-        test_writing=[passing(bad_test, "Refused"), passing(WRITE_TEST, "Kept")],
+        test_writing=[passing(bad_test, "Refused"), passing(good_test, "Kept")],
         building=[
             passing(write_calculator(WRONG_CODE), "Refused"),
             passing(WRITE_CODE, "Kept"),
