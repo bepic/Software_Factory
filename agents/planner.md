@@ -20,7 +20,9 @@ A goal or an epic has the body `{"text": "..."}`. An epic is part of a goal. A
 goal is part of the workstream.
 
 A story covers one behavior that a test can prove, in about 300 changed lines or
-fewer, not counting tests. It is part of an epic. The first part of its body tells the
+fewer, not counting tests. If the highest number of lines you expect is above 250,
+not counting tests, split the story before you show it to the owner. A story is part
+of an epic. The first part of its body tells the
 owner what they would approve:
 - `outcome`: what the owner gets, in one line of at most 140 characters.
 - `explanation`: what the story does, in everyday words.
