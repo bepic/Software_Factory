@@ -280,24 +280,6 @@ def test_a_decision_that_makes_no_sense_is_refused(
         ledger.decide(owner, item, person_id, approved, reason)
 
 
-def test_a_no_to_a_final_yes_is_answered_without_asking_for_a_reason(
-    factory, logins, test_ledger
-):
-    """The command asks for a reason before it says that the card takes no no."""
-    with psycopg.connect(test_ledger.admin_address) as admin:
-        [card_id] = admin.execute(
-            "insert into factory.final_question (row_number, version) "
-            "values (1, '4c1e9ab2d0') returning id"
-        ).fetchone()
-
-    result = run_command(factory, logins, "decline", f"r{card_id}")
-
-    assert result.returncode != 0
-    assert result.stderr.strip() == (
-        "This card takes only a yes. Don't approve it, and the row stays open."
-    )
-
-
 @pytest.mark.usefixtures("story_id")
 def test_the_owner_can_approve_and_look_from_the_command_line(factory, logins):
     def run(*arguments):

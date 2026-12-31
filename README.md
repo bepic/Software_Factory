@@ -73,15 +73,20 @@ what it could reach.
 A change keeps a large story as one, and the lead makes it before the review. A
 note with `approve` is only a remark.
 
+A row doesn't stop for demos. Each story goes into main once it is reviewed and
+GitHub's tests pass. A question still stops the row until you answer it, and so does a
+blocked step.
+
 When every story of a row has finished or ended, a card on the status page asks for
-your final yes. It names the merged stories and one version to try.
+your final yes. It names the merged stories, what to check for each, and one version
+to try. If something is wrong, say "not yet" with
+`./factory decline r212 "what is wrong"`. That keeps your note, and the row stays open.
 
 - Nobody updates this folder on the Mac while a row is open.
 - Approve no other stories while a row is being built.
 - After your yes, update to exactly the version named.
-- If something is wrong, leave the card open and ask the planner for a fix. A fix is a
-  normal story with its own approval and demo. It may change any locked test, and the
-  reviewer checks that.
+- After "not yet", ask the planner for a fix. A fix is a normal story with its own
+  approval and demo. It may change any locked test, and the reviewer checks that.
 - Taking a story out is done by hand, with a pull request that reverses it. The page
   doesn't notice this, so wait for the next card.
 - The finished row gets no separate test of the whole.

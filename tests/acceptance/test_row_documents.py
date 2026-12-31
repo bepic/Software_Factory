@@ -19,6 +19,18 @@ def test_the_design_explains_a_row_after_a_single_approval():
     )
 
 
+def test_the_design_says_that_no_story_in_a_row_waits_at_its_demo():
+    """The design still lets every demoable story wait for the owner."""
+    text = " ".join((ROOT / "docs/v1.md").read_text().split())
+    assert (
+        " 8. The runner captures before and after. A demoable story waits for my "
+        "judgment. Others continue. In a row, no story waits here. Each goes into "
+        "main, and I judge them together at the end. The factory I use doesn't change "
+        "before that. At the end of an epic the hidden examples run before the demo. "
+        "9. The runner merges"
+    ) in text
+
+
 def test_the_readme_lists_the_command():
     """The owner can't find the command where all others are listed."""
     commands = (ROOT / "README.md").read_text().split("\n## Run\n", 1)[1]

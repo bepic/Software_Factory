@@ -6,7 +6,6 @@ from final_yes import (
     approve,
     end_question,
     find_item,
-    pass_demo,
     write_story_script,
 )
 from interruptions import run_to_the_end
@@ -152,7 +151,6 @@ def test_a_second_row_waits_until_the_first_is_over(factory, logins):
     end_question(factory, logins, "First")
     assert_refused(factory, logins, *later)
     run_to_the_end(factory, logins)
-    pass_demo(factory, logins, "Second")
     # Every story is over, but the row still needs the final yes.
     assert_refused(factory, logins, *later)
     approve(factory, logins, find_item(factory))

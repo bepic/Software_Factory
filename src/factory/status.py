@@ -165,12 +165,29 @@ where example.test is not null and example.confirmed_by_id is null
 order by example.id
 """
 
+# The other stories are those outside the row that were merged since its approval.
 FINAL_QUESTION = """
 select question.*, question.version = newest_merge.version as is_newest_merge, (
     select jsonb_agg(jsonb_build_object('id', state.story_id, 'name', state.name,
-        'merged', state.merged) order by place.position)
+        'merged', state.merged, 'worked_when', (
+            select body -> 'worked_when' from factory.entity_version
+            where entity_id = state.story_id order by number desc limit 1
+        )) order by place.position)
     from factory.row_place place join factory.story_state state using (story_id)
-    where place.row_number = question.row_number) as stories
+    where place.row_number = question.row_number) as stories, array(
+    select story.name from factory.verdict
+    join factory.job on job.id = verdict.job_id
+    join factory.entity story on story.id = job.story_id
+    where verdict.evidence ? 'main_version' and verdict.recorded_at > (
+        select min(approved_at) from factory.entity_version
+        join factory.row_place place on place.story_id = entity_id
+        where place.row_number = question.row_number
+    ) and not exists (
+        select from factory.row_place place
+        where place.story_id = story.id and place.row_number = question.row_number
+    ) order by verdict.id) as other_stories, (
+    select note from factory.not_yet where question_id = question.id
+    order by id desc limit 1) as not_yet_note
 from factory.final_question question cross join factory.newest_merge
 order by question.id desc limit 1
 """
@@ -271,6 +288,8 @@ select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     verdict.evidence ->> 'in_short' as in_short,
     exists (select from factory.row_place place where place.story_id = job.story_id
         and place.needs_final_yes) as needs_final_yes,
+    exists (select from factory.row_place place where place.story_id = job.story_id
+        and not place.stops_at_demo) as is_tried_with_row,
     verdict.explanation, agent.name as agent,
     verdict.recorded_at - (
         select min(happened_at) from factory.job_event

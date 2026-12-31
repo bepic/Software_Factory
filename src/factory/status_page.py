@@ -23,7 +23,7 @@ from factory.since_change import describe_break, is_broken_since, split_at_last_
 from factory.size_answer import find_change
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
 from factory.step_names import STEP_NAMES
-from factory.story_parts import find_unusable_parts
+from factory.story_parts import STORY_PARTS, find_unusable_parts
 from factory.trouble import find_troubles, list_broken_stages
 
 STYLE = """
@@ -692,23 +692,45 @@ def _show_version_to_use(question: dict[str, Any]) -> str:
 def _show_final_question(question: dict[str, Any], is_busy: bool) -> str:
     """Show the card of a finished row, which can't be answered during other work."""
     stories = "".join(
-        f'<li><a href="#story-{story["id"]}">{escape(story["name"])}</a></li>'
+        f'<li><a href="#story-{story["id"]}">{escape(story["name"])}</a>'
+        f"{_show_signs(story['worked_when'])}</li>"
         if story["merged"]
         else f"<li>{escape(story['name'])}: ended, not in this version</li>"
         for story in question["stories"]
     )
+    others = ", ".join(question["other_stories"])
+    item = f"r{question['id']}"
     answer = (
         "<p>Another story is being built. You can answer when it has finished.</p>"
         if is_busy
-        else f"<p>Yes: <code>factory approve r{question['id']}</code></p>"
-        "<p>If something is wrong, don't approve. Ask the planner for a fix. The row "
-        "stays open.</p>"
+        else f"<p>Yes: <code>factory approve {item}</code></p>"
+        f'<p>Not yet: <code>factory decline {item} "what is wrong"</code></p>'
+        '<p>"Not yet" keeps your note. No story ends, and nothing leaves main.</p>'
     )
     return _item(
         "Try these stories together",
         f"since {show_time(question['asked_at'])}",
-        f"<ol>{stories}</ol>{''.join(map(_show_line, WARNINGS_BEFORE_YES))}"
-        f"<p>Version to try: <code>{_shorten(question['version'])}</code></p>{answer}",
+        f"<ol>{stories}</ol>"
+        f"{_show_line(f'Also in this version: {others}' if others else '')}"
+        f"{''.join(map(_show_line, WARNINGS_BEFORE_YES))}"
+        f"<p>Version to try: <code>{_shorten(question['version'])}</code></p>{answer}"
+        f"{_show_not_yet(question['not_yet_note'])}",
+    )
+
+
+def _show_signs(worked_when: Any) -> str:
+    """Show what to check for a story. Stories from before may have no such list."""
+    is_usable = STORY_PARTS["worked_when"].is_usable(worked_when)
+    return _show_list(worked_when) if is_usable else ""
+
+
+def _show_not_yet(note: str | None) -> str:
+    if note is None:
+        return ""
+    return (
+        f'<p>Not yet. Your note: "{escape(note)}"</p>'
+        "<p>This card gets a new number after the next story is merged. You can still "
+        "say yes to this version.</p>"
     )
 
 

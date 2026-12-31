@@ -555,6 +555,16 @@ def has_passed_on_github(connection: psycopg.Connection, commit: str) -> bool:
     return rows != []
 
 
+def is_tried_with_row(connection: psycopg.Connection, story_id: int) -> bool:
+    """Say whether the owner tries a story at the end of its row, not at its demo."""
+    rows = read_rows(
+        connection,
+        "select from factory.row_place where story_id = %s and not stops_at_demo",
+        [story_id],
+    )
+    return rows != []
+
+
 def list_reviews(connection: psycopg.Connection, story_id: int) -> list[dict[str, Any]]:
     """List what the runner recorded after the reviewer ran, newest first."""
     return read_rows(
