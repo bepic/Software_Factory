@@ -57,7 +57,9 @@ def read_status(connection: psycopg.Connection) -> Status:
         queued = read_rows(connection, QUEUED)
         drift = read_rows(connection, DRIFT)
         done = read_rows(connection, DONE)
-        _add_attempts(connection, stopped_jobs + running + queued + drift + done)
+        stories = stopped_jobs + running + queued + drift + done
+        _add_attempts(connection, stories)
+        _add_places(connection, stories)
         return Status(
             viewed_at=viewed_at,
             runner_is_on=is_runner_on(connection),
@@ -93,6 +95,13 @@ def _add_attempts(connection: psycopg.Connection, stories: Rows) -> None:
         story["attempts"] = [
             attempt for attempt in attempts if attempt["story_id"] == story["story_id"]
         ]
+
+
+def _add_places(connection: psycopg.Connection, stories: Rows) -> None:
+    """Give each story its place in its row, or None if it has none to show."""
+    places = {place["story_id"]: place for place in read_rows(connection, PLACES)}
+    for story in stories:
+        story["place"] = places.get(story["story_id"])
 
 
 ALLOWANCE_REPORTS = "select * from factory.allowance order by id"
@@ -160,10 +169,19 @@ join factory.entity epic on epic.id = example.epic_id
 group by epic.id order by epic.id
 """
 
+# A finished story no longer shows its place, but it still counts.
+PLACES = """
+select * from (
+    select story_id, position, count(*) over (partition by row_number) as total
+    from factory.row_place
+) place
+where story_id in (select story_id from factory.story_state where not finished)
+"""
+
 STOPPED_JOBS = """
 select state.story_id, state.job_id, state.name, state.stage, state.state,
     state.fix_round, verdict.reason, verdict.evidence, verdict.recorded_at,
-    job.stage_if_declined
+    job.stage_if_declined, state.merged
 from factory.story_state state
 join factory.job on job.id = state.job_id
 join lateral (select * from factory.verdict where job_id = state.job_id
@@ -182,7 +200,9 @@ where state.state = 'claimed' order by state.claimed_at
 """
 
 QUEUED = """
-select story_id, name, stage, state.state, fix_round from factory.story_state state
+select story_id, name, stage, state.state, fix_round,
+    story_id not in (select story_id from factory.held_back_story) as can_start
+from factory.story_state state
 where state.state = 'queued' and not exists (
     select from factory.drift_flag flag
     where flag.story_id = state.story_id and flag.resolved_at is null

@@ -64,6 +64,7 @@ what it could reach.
 ./factory run                    # do every queued job, then stop
 ./factory check-work             # say whether a run would find work
 ./factory approve p12            # items are on the status page
+./factory row p12 p13 p14        # approve several stories, built in this order
 ./factory decline j7 "Too slow"
 ./factory change j7 "Shorter names"  # only for a question about size
 ./factory status                 # mark everything on the page as seen

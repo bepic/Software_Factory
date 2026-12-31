@@ -14,6 +14,7 @@ ALLOWED = {
         "add_example_outcome",
         "answer_job",
         "approve_proposal",
+        "approve_row",
         "decide",
         "job_context",
         "mark_viewed",
@@ -112,6 +113,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0006_limit_wait.sql",
         "0007_allowance.sql",
         "0008_factory_change.sql",
+        "0009_row.sql",
     ]
     assert second == []
 

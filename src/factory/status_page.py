@@ -323,7 +323,7 @@ def render(status: Status, now: datetime) -> str:
     blocked_count = len(blocked) + len(status.drift)
     sections = [
         _summarize(status, waiting_count, blocked_count),
-        _show_wait(status.wait, bool(status.queued)) if status.wait else "",
+        _show_wait(status.wait, status.queued) if status.wait else "",
         _show_health(status.done, blocked_count, status.factory_changes)
         if status.done
         else "",
@@ -638,18 +638,24 @@ def _count_active(stories: int) -> str:
     return f"{_count_noun(stories)} {'is' if stories == 1 else 'are'}"
 
 
-def _show_wait(wait: dict[str, Any], has_queued: bool) -> str:
+def _show_wait(wait: dict[str, Any], queued: Rows) -> str:
     """Say why nothing happens during a Claude limit, and when it goes on."""
     moment = show_time(wait["next_try_at"])
     if wait["resets_at"]:
         line, then = f"It resets {moment}.", "Then the work goes on by itself."
     else:
         line, then = "Claude gave no reset time.", f"The next try is after {moment}."
-    if not has_queued:
+    if not queued:
         then = "No story is queued, so nothing starts by itself."
+    elif not _can_any_start(queued):
+        then = "No queued story can start, so nothing starts by itself."
     return (
         f'<div class="item"><b>{describe_wait(wait)}</b><div>{line} {then}</div></div>'
     )
+
+
+def _can_any_start(queued: Rows) -> bool:
+    return any(job["can_start"] for job in queued)
 
 
 def _show_plan(status: Status, now: datetime) -> str:
@@ -875,9 +881,6 @@ def _show_job(job: dict[str, Any]) -> str:
     evidence = job["evidence"]
     problems = [problem[:600] for problem in evidence.get("problems", [])]
     is_at_demo = job["stage"] == "demo" and job["state"] == "waiting_on_owner"
-    declined = (
-        "sends it back to the lead" if job["stage_if_declined"] else "ends the story"
-    )
     item = f"j{job['job_id']}"
     return _show_entry(
         job,
@@ -888,9 +891,18 @@ def _show_job(job: dict[str, Any]) -> str:
         + _show_other_mismatches(job)
         + (_show_demo_change(job) if is_at_demo else "")
         + _show_link(evidence.get("pull_request"))
-        + _show_commands(item, f"Declining {declined}.")
+        + _show_commands(item, _describe_declining(job))
         + (_show_change_command(item) if "asked_about_size" in evidence else ""),
     )
+
+
+def _describe_declining(job: dict[str, Any]) -> str:
+    if job["stage_if_declined"]:
+        return "Declining sends it back to the lead."
+    ending, place = "Declining ends the story.", job["place"]
+    if not place or place["position"] == place["total"] or job["merged"]:
+        return ending
+    return f"{ending} The next story in the row then starts without it."
 
 
 def _show_demo_change(job: dict[str, Any]) -> str:
@@ -1125,7 +1137,9 @@ def _show_running(status: Status) -> list[str]:
             note += ", continued after an interruption"
         items.append(_show_entry(job, note, ORDER_UNDER_WAY))
     items += [_show_entry(job, "queued", ORDER_UNDER_WAY) for job in status.queued]
-    if items and not status.runner_is_on and not status.wait:
+    # A step that a stopped runner left behind goes on at the next start.
+    has_work = status.running or _can_any_start(status.queued)
+    if has_work and not status.runner_is_on and not status.wait:
         reminder = "<p>The runner is off. Start it with <code>factory run</code></p>"
         items.insert(0, reminder)
     return items
@@ -1219,6 +1233,8 @@ def _show_entry(
 
     The question and pull request are markup.
     """
+    if place := entry["place"]:
+        note += f", story {place['position']} of {place['total']} in a row"
     is_stuck = entry["state"] == "blocked"
     parts = {
         "question": _show_part(

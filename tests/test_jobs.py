@@ -145,6 +145,51 @@ def test_the_owners_answer_decides_the_next_stage(
     assert context["verdicts"][-1]["reason"] == "I looked at it"
 
 
+def approve_row(owner, person_id, *names):
+    body = {"criteria": ["a"], "demoable": False, "before": "b", "after": "c"}
+    drafts = [ledger.Draft("story", name, body, "Test") for name in names]
+    items = [f"p{ledger.propose_as_person(owner, person_id, d)}" for d in drafts]
+    ledger.approve_row(owner, items, person_id)
+
+
+def test_a_begun_story_goes_on_when_the_one_before_it_is_flagged(
+    owner, runner, person_id
+):
+    """A mismatch that is found late stops a story that is already being built."""
+    approve_row(owner, person_id, "First", "Second")
+    ledger.record_result(
+        runner, ledger.claim_job(runner, "me"), Result("passed", "Merged"), run_id=None
+    )
+    begun = Result("passed", "Fine", next_job=NextJob("test_writing", 0))
+    next_id = ledger.record_result(
+        runner, ledger.claim_job(runner, "me"), begun, run_id=None
+    )
+    first_id = ledger.find_entity(owner, "story", "First")
+    ledger.record_drift(runner, [{"story_id": first_id, "detail": "It has moved"}])
+
+    assert ledger.claim_job(runner, "me") == next_id
+
+
+def test_an_interrupted_job_is_claimed_again_before_an_older_one(
+    owner, runner, person_id
+):
+    """An answer frees an older story in a row, which then runs into the same limit."""
+    approve_row(owner, person_id, "First", "Second")
+    stopped = Result("waiting_on_owner", "Which one?", stage_if_approved="building")
+    stopped_id = ledger.claim_job(runner, "me")
+    ledger.record_result(runner, stopped_id, stopped, run_id=None)
+    body = {"criteria": ["a"], "demoable": False, "before": "b", "after": "c"}
+    outside = ledger.Draft("story", "Outside", body, "Test")
+    ledger.approve_proposal(
+        owner, ledger.propose_as_person(owner, person_id, outside), person_id
+    )
+    outside_id = ledger.claim_job(runner, "me")
+    ledger.answer_job(owner, stopped_id, person_id, False, "No")
+    ledger.requeue_interrupted_jobs(runner, "me")
+
+    assert ledger.claim_job(runner, "me", outside_id) == outside_id
+
+
 def test_a_job_context_includes_the_goal_above_the_story(owner, runner, person_id):
     parent_id = None
     bodies = {
