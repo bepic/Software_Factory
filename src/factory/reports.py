@@ -7,6 +7,7 @@ from pathlib import Path
 
 # How pytest reports a broken expectation, as opposed to a broken test.
 BROKEN_EXPECTATION = re.compile(r"AssertionError\b|assert\b|Failed: DID NOT RAISE")
+NO_TEST_FAILS = "No test fails before the build"
 
 
 class UnreadableReport(Exception):
@@ -54,7 +55,7 @@ def explain_bad_first_failure(
         elif case.name not in already_passing:
             problems.append(f"{case.name} is {case.outcome} before the build")
     if not any(case.outcome == "failure" for case in cases):
-        problems.append("No test fails before the build")
+        problems.append(NO_TEST_FAILS)
     return problems
 
 

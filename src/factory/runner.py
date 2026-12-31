@@ -94,7 +94,7 @@ def do_job(connection: psycopg.Connection, config: Config, job_id: int) -> bool:
                 raise
     if "problems" in result.evidence:
         # The work was refused, or the agent stopped with a question.
-        step.workspace.refuse_unfinished(step.start_commit)
+        step.workspace.replace_unfinished(step.start_commit)
     if step.workspace.path.exists():
         # Rejected work goes, so the branch always matches the ledger.
         step.workspace.reset(result.commit_sha)

@@ -14,8 +14,9 @@ def test_the_steps_of_a_story_have_the_approved_words():
         " 6. The runner opens a pull request, so tests run there again while the "
         "**reviewer** compares the change with my goal and the criteria. If the "
         "reviewer rejects it, the runner waits for those tests, so that the lead gets "
-        "both results. 7. When the reviewer has passed it, the runner waits for what "
-        "is left of those tests. 8. The runner captures"
+        "both results. In a later review, the reviewer also gets its earlier problems "
+        "and what changed since. 7. When the reviewer has passed it, the runner waits "
+        "for what is left of those tests. 8. The runner captures"
     ) in text
 
 
