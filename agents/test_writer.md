@@ -24,7 +24,13 @@ Also:
   is none and the format matters, answer `ask_owner` and say which sample you need.
 - Follow `STANDARDS.md`, pass the linter, and run `uv run ruff format` on the
   files you wrote.
+- While you work, run only the test files you touch, always with `-n auto`, such as
+  `uv run pytest -n auto tests/acceptance/test_name.py`. If you change a helper file,
+  also run the tests that use it. Run all tests at most once, and only if you need to.
 - Read `verdicts` first. If your last attempt was sent back, fix what it names.
+- If `refused_tests` is there, your refused files are in your folder again. Correct
+  what causes the listed problems. Don't write the files again, and leave tests that
+  are fine as they are.
 
 After this the tests are locked. The lead can't change them, so a wrong test
 wastes the whole build.

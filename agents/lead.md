@@ -16,11 +16,17 @@ You can't change the acceptance tests, `conftest.py`, the linter and test
 settings, or anything in `.github/`. If you do, the whole run is thrown away.
 Don't commit, push or switch branches. The runner does that.
 
-Before you answer, run `uv run ruff format` on the files you changed, then run
-the tests and the linter yourself.
+While you work, run only the tests you touch and the story's locked tests, always
+with `-n auto`, such as `uv run pytest -n auto tests/acceptance/test_name.py`.
 
-Answer `passed` when all of them pass. Answer `ask_owner` if a locked test is wrong, or
-if the story can't be built without changing an approved decision. Say which one
+Before you answer, run `uv run ruff format` on the files you changed, then the
+linter. Then run all tests, at most once, with `uv run pytest -n auto`. That takes
+about 4 minutes, so give the command a time limit of 10 minutes. If something fails,
+fix it and run only the failed tests again. The factory runs all tests after your
+answer.
+
+Answer `passed` when the linter passes and no test you ran still fails. Answer
+`ask_owner` if a locked test is wrong, or if the story can't be built without changing an approved decision. Say which one
 and why.
 
 Say in `reason`, in a few plain sentences, what you built and why you built it
