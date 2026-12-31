@@ -30,6 +30,11 @@ ABOUT_UNFINISHED_WORK = (
     "work. Nobody has checked them, and a file can be half-written. Read each one. "
     "Keep what is right, and change or delete the rest."
 )
+ABOUT_REFUSED_TESTS = (
+    "The factory refused these test files. They are in your folder again, exactly as "
+    "they were refused. `problems` says what is wrong. Correct what causes it, and "
+    "leave the rest as it is. The factory checks all of these files again."
+)
 
 
 @dataclass(frozen=True)
@@ -43,11 +48,7 @@ class Work:
 def ask_agent(step: Step, agent_name: str, **details: Any) -> Work:
     """Run an agent, giving it a second try if its answer makes no sense."""
     for attempt in range(1, ANSWER_ATTEMPTS + 1):
-        task = step.context | details
-        # The second try finds none, because the first one took them.
-        if files := step.workspace.bring_back_unfinished():
-            unfinished = {"about": ABOUT_UNFINISHED_WORK, "files": files}
-            task["unfinished_work"] = unfinished
+        task = step.context | details | _bring_back_files(step)
         try:
             return _run_once(step, agent_name, task)
         except UnusableAnswer:
@@ -55,6 +56,26 @@ def ask_agent(step: Step, agent_name: str, **details: Any) -> Work:
                 raise
             step.workspace.reset(step.start_commit)
     raise AssertionError("The last attempt either returns or raises.")
+
+
+def _bring_back_files(step: Step) -> dict[str, Any]:
+    """Put back what an earlier run left, and return what to tell the agent."""
+    # A second try finds no unfinished files, because the first one took them.
+    if files := step.workspace.bring_back_unfinished():
+        return {"unfinished_work": {"about": ABOUT_UNFINISHED_WORK, "files": files}}
+    if step.stage != "test_writing":
+        return {}
+    for verdict in reversed(step.context["verdicts"]):
+        evidence = verdict["evidence"]
+        # Missing if there was nothing to check, so that an older refusal counts.
+        if "refused_commit" in evidence:
+            refused = {
+                "about": ABOUT_REFUSED_TESTS,
+                "files": step.workspace.bring_back(evidence["refused_commit"]),
+                "problems": evidence["problems"],
+            }
+            return {"refused_tests": refused}
+    return {}
 
 
 def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:

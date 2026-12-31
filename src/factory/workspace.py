@@ -47,6 +47,7 @@ class Workspace:
         self._git_folder = repository / ".git" / "worktrees" / name
         # Not a branch, so it is no mismatch between git and the ledger.
         self._unfinished = f"refs/unfinished/{name}"
+        self._refused = f"refs/refused/{name}"
 
     def reset(self, commit: str) -> None:
         """Bring the files back to a commit, creating the workspace if needed."""
@@ -73,6 +74,18 @@ class Workspace:
         run_git(self.repository, "worktree", "remove", "--force", str(self.path))
         run_git(self.repository, "branch", "-D", self.branch)
 
+    def keep_refused(self, commit: str) -> None:
+        """Keep git from ever deleting a refused commit, which is on no branch."""
+        # Each has its own name. The ledger may still point to the one before it.
+        run_git(self.repository, "update-ref", f"{self._refused}/{commit}", commit)
+
+    def forget_refused(self) -> None:
+        names = run_git(
+            self.repository, "for-each-ref", "--format=%(refname)", self._refused
+        )
+        for name in names.splitlines():
+            run_git(self.repository, "update-ref", "-d", name)
+
     def set_aside_unfinished(
         self, start: str, is_allowed: Callable[[str], bool]
     ) -> None:
@@ -94,12 +107,17 @@ class Workspace:
         """Add the stored changes to a workspace that has none, and list them."""
         if not self._has_unfinished():
             return []
-        changes = self._git(
-            *("diff", "--name-status", "--no-renames", "-z", "HEAD", self._unfinished)
-        ).split("\0")
-        self._git("read-tree", "--reset", "-u", self._unfinished)
-        self._hand_over()
+        files = self.bring_back(self._unfinished)
         self.forget_unfinished()
+        return files
+
+    def bring_back(self, stored: str) -> list[str]:
+        """Add the changes of a stored commit to a workspace, and list them."""
+        changes = self._git(
+            *("diff", "--name-status", "--no-renames", "-z", "HEAD", stored)
+        ).split("\0")
+        self._git("read-tree", "--reset", "-u", stored)
+        self._hand_over()
         return [
             f"{path} (deleted)" if status == "D" else path
             for status, path in zip(changes[::2], changes[1::2], strict=False)
