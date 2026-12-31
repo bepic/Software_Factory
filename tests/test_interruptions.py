@@ -88,3 +88,28 @@ def test_a_build_that_failed_its_checks_is_not_kept(story, monkeypatch):
 
     assert "unfinished_work" not in story.list_tasks("building")[1]["task"]
     assert story.list_stages()[2] == ("building", 0, "passed")
+
+
+def test_a_refusal_that_was_not_recorded_changes_no_refused_file(story, monkeypatch):
+    """A stop at the second refusal joins its files with the first one's problems."""
+    record_result = ledger.record_result
+
+    def stop_at_the_second_refusal(connection, job_id, result, run_id):
+        if result.result == "waiting_on_owner":
+            raise KeyboardInterrupt
+        return record_result(connection, job_id, result, run_id)
+
+    path = "tests/acceptance/test_add.py"
+    first = "def test_first():\n    assert True\n"
+    second = "def test_second():\n    assert True\n"
+    turns = [{"write": {path: first}}, {"write": {path: second}}]
+    turns.append({"shell": f"cp {path} ../../seen.py"})
+    with monkeypatch.context() as patched:
+        patched.setattr(ledger, "record_result", stop_at_the_second_refusal)
+        with pytest.raises(KeyboardInterrupt):
+            story.run(test_writing=turns)
+    run_until_idle(story.runner, story.config)
+
+    refused = story.list_tasks("test_writing")[2]["task"]["refused_tests"]
+    assert "test_first is passed before the build" in refused["problems"][0]
+    assert (story.folder / "seen.py").read_text() == first

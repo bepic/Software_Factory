@@ -1,6 +1,7 @@
 """What happens in each stage of a story. Agents do the work, this code judges it."""
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from factory.agent_runs import ask_agent
 from factory.checks import (
@@ -44,16 +45,16 @@ def write_tests(step: Step) -> Result:
     if work.answer.verdict != "passed":
         return ask_owner(step, work.answer)
     if not work.changes:
-        return _reject_tests(step, ["No test was written"])
+        return _send_tests_back(step, ["No test was written"])
     commit = step.workspace.commit(f"Test: {step.context['story_name']}")
     locked = step.workspace.hash_files(work.changes)
     try:
         _, cases = run_tests(step.config, step.workspace, list(locked))
     except UnreadableReport as problem:
-        return _reject_tests(step, [str(problem)])
+        return _refuse_tests(step, [str(problem)], commit)
     problems = explain_bad_first_failure(cases, already_passing) + _lint(step)
     if problems:
-        return _reject_tests(step, problems)
+        return _refuse_tests(step, problems, commit)
     return Result(
         "passed",
         "The new tests fail because the behavior is missing",
@@ -211,6 +212,7 @@ def record_architecture(step: Step) -> Result:
     answer = ask_agent(step, "architect").answer
     if answer.verdict != "passed":
         return ask_owner(step, answer)
+    step.workspace.forget_refused()
     step.workspace.remove()
     return Result(
         "passed",
@@ -276,7 +278,15 @@ def _run_github(step: Step, command: list[str]) -> CommandResult:
     )
 
 
-def _reject_tests(step: Step, problems: list[str]) -> Result:
+def _refuse_tests(step: Step, problems: list[str], commit: str) -> Result:
+    """Send checked tests back, and keep them to be corrected."""
+    # Before the result is recorded, so the ledger never names a commit that is gone.
+    step.workspace.keep_refused(commit)
+    result = _send_tests_back(step, problems)
+    return replace(result, evidence=result.evidence | {"refused_commit": commit})
+
+
+def _send_tests_back(step: Step, problems: list[str]) -> Result:
     return send_back(
         step,
         "test_writing",
