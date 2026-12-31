@@ -17,6 +17,7 @@ OWN_FILES = ("factory.toml", "pyproject.toml", "uv.lock", "agents", "src")
 # These only make the status page, so they can't give a story trouble. docs/v1.md
 # lists them too.
 PAGE_FILES = (
+    "src/factory/factory_sentences.py",
     "src/factory/plan_left.py",
     "src/factory/since_change.py",
     "src/factory/status.py",
@@ -106,5 +107,7 @@ def _read_files(config: Config, commit: str) -> dict[str, str]:
 
 
 def _read_title(message: str) -> str:
-    merged = MERGED_PULL_REQUEST.match(message)
-    return merged[1] if merged else message.splitlines()[0]
+    # Git can keep empty lines at the start of a message.
+    text = message.strip()
+    merged = MERGED_PULL_REQUEST.match(text)
+    return merged[1] if merged else text.splitlines()[0]
