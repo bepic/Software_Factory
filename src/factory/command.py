@@ -67,7 +67,8 @@ def read_arguments() -> argparse.Namespace:
     for name, text in (("approve", "approve"), ("decline", "decline")):
         command = add(name, decide, f"{text} an item on the status page")
         command.add_argument("item", help="such as p12, j7, e3 or r2")
-        command.add_argument("reason", nargs="?" if name == "approve" else None)
+        # The ledger refuses a no without a reason, and any no to a final yes.
+        command.add_argument("reason", nargs="?")
         command.set_defaults(approved=name == "approve")
     # The ledger refuses a row that is too short, in words that say why.
     add(
