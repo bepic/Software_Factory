@@ -32,6 +32,8 @@ class Status:
     approved_work: Rows
     proposals: Rows
     examples_to_confirm: Rows
+    # The newest card that asks for a final yes, also after its answer.
+    final_question: dict[str, Any] | None
     stopped_jobs: Rows
     running: Rows
     queued: Rows
@@ -52,6 +54,7 @@ def read_status(connection: psycopg.Connection) -> Status:
         connection.execute("set transaction isolation level repeatable read")
         marks = read_rows(connection, "select viewed_at from factory.view_mark")
         viewed_at = marks[0]["viewed_at"] if marks else None
+        questions = read_rows(connection, FINAL_QUESTION)
         stopped_jobs = read_rows(connection, STOPPED_JOBS)
         running = read_rows(connection, RUNNING)
         queued = read_rows(connection, QUEUED)
@@ -68,6 +71,7 @@ def read_status(connection: psycopg.Connection) -> Status:
             approved_work=read_rows(connection, APPROVED_WORK),
             proposals=read_rows(connection, PROPOSALS),
             examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),
+            final_question=questions[0] if questions else None,
             stopped_jobs=stopped_jobs,
             running=running,
             queued=queued,
@@ -126,6 +130,7 @@ WAITED_FOR_CLAUDE = """exists (
 APPROVED_WORK = f"""
 select entity.id, entity.kind, entity.name, version.body,
     parent.to_entity_id as parent_id, story.stage, story.finished, story.merged,
+    entity.id in (select story_id from factory.awaiting_final_yes) as awaits_final_yes,
     case when story.state = 'queued' and exists (
         select from factory.drift_flag flag
         where flag.story_id = entity.id and flag.resolved_at is null
@@ -158,6 +163,16 @@ from factory.example_outcome example
 join factory.entity epic on epic.id = example.epic_id
 where example.test is not null and example.confirmed_by_id is null
 order by example.id
+"""
+
+FINAL_QUESTION = """
+select question.*, question.version = newest_merge.version as is_newest_merge, (
+    select jsonb_agg(jsonb_build_object('id', state.story_id, 'name', state.name,
+        'merged', state.merged) order by place.position)
+    from factory.row_place place join factory.story_state state using (story_id)
+    where place.row_number = question.row_number) as stories
+from factory.final_question question cross join factory.newest_merge
+order by question.id desc limit 1
 """
 
 EXAMPLES = """
@@ -254,6 +269,8 @@ select job.story_id, job.stage, job.fix_round, verdict.result, verdict.reason,
     coalesce(verdict.evidence -> 'notes', '[]') as notes,
     verdict.evidence ? 'asked_about_size' as asked_about_size,
     verdict.evidence ->> 'in_short' as in_short,
+    exists (select from factory.row_place place where place.story_id = job.story_id
+        and place.needs_final_yes) as needs_final_yes,
     verdict.explanation, agent.name as agent,
     verdict.recorded_at - (
         select min(happened_at) from factory.job_event

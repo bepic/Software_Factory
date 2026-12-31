@@ -73,6 +73,19 @@ what it could reach.
 A change keeps a large story as one, and the lead makes it before the review. A
 note with `approve` is only a remark.
 
+When every story of a row has finished or ended, a card on the status page asks for
+your final yes. It names the merged stories and one version to try.
+
+- Nobody updates this folder on the Mac while a row is open.
+- Approve no other stories while a row is being built.
+- After your yes, update to exactly the version named.
+- If something is wrong, leave the card open and ask the planner for a fix. A fix is a
+  normal story with its own approval and demo. It may change any locked test, and the
+  reviewer checks that.
+- Taking a story out is done by hand, with a pull request that reverses it. The page
+  doesn't notice this, so wait for the next card.
+- The finished row gets no separate test of the whole.
+
 The status page is at <http://127.0.0.1:8300>, on your computer only. It is written
 again after every step. At the top, it shows how full your Claude allowance was at
 the newest report.

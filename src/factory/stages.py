@@ -27,7 +27,7 @@ from factory.step import (
     block,
     send_back,
 )
-from factory.workspace import contains_commit, find_unchanged_branch
+from factory.workspace import contains_commit, find_merge, find_unchanged_branch
 
 GITHUB_FAILED_TOO = "GitHub's checks failed too. This is what they said:"
 
@@ -215,6 +215,8 @@ def merge(step: Step) -> Result:
     return Result(
         "passed",
         f"Merged into {base_ref}",
+        # Read from git, because main can have moved on if the runner was stopped.
+        evidence={"main_version": find_merge(repository, base_ref, step.start_commit)},
         commit_sha=step.start_commit,
         next_job=NextJob("architecture_record", 0),
     )
