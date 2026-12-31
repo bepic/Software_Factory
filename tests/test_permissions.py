@@ -79,6 +79,7 @@ def test_an_agent_cannot_approve_its_own_proposal(agent, planning_run_id, person
         "proposal_source",
         "drift_flag",
         "factory_change",
+        "final_question",
     ],
 )
 def test_an_agent_cannot_read_hidden_tables(agent, table):
@@ -114,6 +115,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0007_allowance.sql",
         "0008_factory_change.sql",
         "0009_row.sql",
+        "0010_final_yes.sql",
     ]
     assert second == []
 

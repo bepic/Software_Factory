@@ -103,7 +103,7 @@ th, td { font-size: .875rem; text-align: right; padding: .3rem .6rem;
   font-variant-numeric: tabular-nums; }
 th:first-child, td:first-child { min-width: 130px; text-align: left;
   white-space: normal; }
-ul { padding-left: 1.2rem; margin: .5rem 0; }
+ul, ol { padding-left: 1.2rem; margin: .5rem 0; }
 .path { list-style: none; padding: 0; margin: .35rem 0; }
 .path [aria-current] { font-weight: 600; }
 .step, summary { margin-left: 1.2rem; padding: .2rem 0; }
@@ -237,6 +237,10 @@ ORDER_WHEN_STOPPED = (
 )
 
 MEANING_OF_MERGED = "Merged means finished and part of your factory."
+MEANING_OF_BUILT = (
+    "Built means finished and in main, but not in the factory you use. That needs "
+    "your final yes."
+)
 MEANING_OF_ENDED = (
     "Ended without merging means it stopped before it became part of your factory."
 )
@@ -265,6 +269,14 @@ ABOUT_EFFORT_COST = (
     "This counts all work on the stories above, also on unfinished ones, and on this "
     "effort's hidden tests. Planning comes on top. It is recorded only for the whole "
     'workstream: see "Cost by workstream" at the bottom.'
+)
+
+BUILT = "built, waiting for your final yes"
+WARNINGS_BEFORE_YES = (
+    "These stories are in main, but not in the factory you use. Don't update it "
+    "before your yes.",
+    "If a story was taken out of main by hand, don't approve this card. Wait for the "
+    "next one.",
 )
 
 CURRENT_STATES = {
@@ -317,13 +329,21 @@ def render(status: Status, now: datetime) -> str:
     _link_stories(status)
     waiting = [job for job in status.stopped_jobs if job["state"] != "blocked"]
     blocked = [job for job in status.stopped_jobs if job["state"] == "blocked"]
+    question = status.final_question
+    is_asking = question is not None and question["approved_at"] is None
+    # Goals and efforts are neither finished nor unfinished.
+    is_busy = any(entry["finished"] is False for entry in status.approved_work)
     waiting_count = (
-        len(waiting) + len(status.proposals) + len(status.examples_to_confirm)
+        len(waiting)
+        + len(status.proposals)
+        + len(status.examples_to_confirm)
+        + (is_asking and not is_busy)
     )
     blocked_count = len(blocked) + len(status.drift)
     sections = [
         _summarize(status, waiting_count, blocked_count),
         _show_wait(status.wait, status.queued) if status.wait else "",
+        _show_version_to_use(question) if question and not is_asking else "",
         _show_health(status.done, blocked_count, status.factory_changes)
         if status.done
         else "",
@@ -337,7 +357,8 @@ def render(status: Status, now: datetime) -> str:
         _section(
             "Waiting on you",
             "What needs your answer before it can go on.",
-            [_show_job(job) for job in waiting]
+            ([_show_final_question(question, is_busy)] if is_asking else [])
+            + [_show_job(job) for job in waiting]
             + [_show_proposal(proposal) for proposal in status.proposals]
             + [_show_example(example) for example in status.examples_to_confirm],
             is_urgent=True,
@@ -409,7 +430,10 @@ def _show_top(entry: dict[str, Any], has_question: bool) -> str:
     """Show what stands above the parts of an opened story."""
     story, effort = entry["approved"], entry["effort"]
     shown_effort = f"Effort: {escape(effort)}" if effort else "No effort"
-    meaning = MEANING_OF_MERGED if story["merged"] else MEANING_OF_ENDED
+    if story["awaits_final_yes"]:
+        meaning = MEANING_OF_BUILT
+    else:
+        meaning = MEANING_OF_MERGED if story["merged"] else MEANING_OF_ENDED
     return (
         '<div class="when-opened">'
         f'<p><a href="#map-{story["id"]}">Back to the map</a></p>'
@@ -654,6 +678,44 @@ def _show_wait(wait: dict[str, Any], queued: Rows) -> str:
     )
 
 
+def _show_version_to_use(question: dict[str, Any]) -> str:
+    """Say what to update to after the final yes, until the next merge."""
+    if not question["is_newest_merge"]:
+        return ""
+    merged = sum(story["merged"] for story in question["stories"])
+    return _show_line(
+        f"You said yes to {_count_noun(merged)}. Update your factory to version "
+        f"{_shorten(question['version'])}, and to nothing newer."
+    )
+
+
+def _show_final_question(question: dict[str, Any], is_busy: bool) -> str:
+    """Show the card of a finished row, which can't be answered during other work."""
+    stories = "".join(
+        f'<li><a href="#story-{story["id"]}">{escape(story["name"])}</a></li>'
+        if story["merged"]
+        else f"<li>{escape(story['name'])}: ended, not in this version</li>"
+        for story in question["stories"]
+    )
+    answer = (
+        "<p>Another story is being built. You can answer when it has finished.</p>"
+        if is_busy
+        else f"<p>Yes: <code>factory approve r{question['id']}</code></p>"
+        "<p>If something is wrong, don't approve. Ask the planner for a fix. The row "
+        "stays open.</p>"
+    )
+    return _item(
+        "Try these stories together",
+        f"since {show_time(question['asked_at'])}",
+        f"<ol>{stories}</ol>{''.join(map(_show_line, WARNINGS_BEFORE_YES))}"
+        f"<p>Version to try: <code>{_shorten(question['version'])}</code></p>{answer}",
+    )
+
+
+def _shorten(version: str) -> str:
+    return version[:10]
+
+
 def _can_any_start(queued: Rows) -> bool:
     return any(job["can_start"] for job in queued)
 
@@ -827,10 +889,13 @@ def _link_effort_costs(work: Rows) -> str:
 
 def _count_stories(stories: Rows) -> str:
     endings = [_name_ending(story) for story in stories if story["finished"]]
-    merged = endings.count("merged")
+    merged, built = endings.count("merged"), endings.count(BUILT)
+    ended = len(endings) - merged - built
     counts = [f"{merged} merged", f"{len(stories) - len(endings)} under way"]
-    if len(endings) > merged:
-        counts.append(f"{len(endings) - merged} ended without merging")
+    if ended:
+        counts.append(f"{ended} ended without merging")
+    if built:
+        counts.append(f"{built} {BUILT}")
     return (
         '<div class="soft counts">'
         f"<div>{_count_noun(len(stories))} in this effort</div>"
@@ -1173,13 +1238,15 @@ def _show_done(stories: Rows) -> str:
 def _show_finished(story: dict[str, Any]) -> str:
     return _show_entry(
         story,
-        f"{_name_ending(story)} {show_time(story['happened_at'])}",
+        f"{_name_ending(story['approved'])} {show_time(story['happened_at'])}",
         ORDER_WHEN_FINISHED,
         pull_request=_show_link(story["pull_request"]),
     )
 
 
 def _name_ending(story: dict[str, Any]) -> str:
+    if story["awaits_final_yes"]:
+        return BUILT
     return "merged" if story["merged"] else "ended without merging"
 
 

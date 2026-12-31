@@ -161,7 +161,7 @@ def decide(
     approved: bool,
     reason: str | None = None,
 ) -> None:
-    """Approve or decline anything that waits: p12, j7 or e3 on the status page."""
+    """Approve or decline anything that waits: p12, j7, e3 or r2 on the status page."""
     _call(
         connection,
         "decide",

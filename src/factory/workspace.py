@@ -303,6 +303,16 @@ def find_unchanged_branch(repository: Path, commit: str) -> str | None:
     return branch if merged_files == branch_files else None
 
 
+def find_merge(repository: Path, ref: str, commit: str) -> str:
+    """Return the version of a branch right after it took over a commit."""
+    newer = run_git(repository, "rev-list", "--first-parent", ref, f"^{commit}")
+    # The oldest ones can be from before the merge, but after the story began.
+    for version in reversed(newer.split()):
+        if contains_commit(repository, version, commit):
+            return version
+    return commit
+
+
 def contains_commit(repository: Path, ref: str, commit: str) -> bool:
     count = run_git(repository, "rev-list", "--count", f"{ref}..{commit}")
     return int(count) == 0
