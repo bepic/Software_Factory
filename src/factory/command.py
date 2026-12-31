@@ -17,12 +17,13 @@ from factory.config import InvalidConfig, load_config
 from factory.examples import check_examples
 from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
+from factory.own_change import record_own_change
 from factory.planning import hold_conversation
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
 from factory.size_answer import CHANGE_OPENING
-from factory.status import RUNNER_IS_ON
-from factory.status_page import STEP_NAMES, show_time, write_status_page
+from factory.status_page import show_time, write_status_page
 from factory.step import CannotContinue
+from factory.step_names import STEP_NAMES
 
 
 def main() -> None:
@@ -102,6 +103,9 @@ def register_name(arguments: argparse.Namespace) -> None:
 def run_jobs(arguments: argparse.Namespace) -> None:
     config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as connection:
+        # First, because a start that is refused runs no story with the change.
+        take_runner_name(connection, config)
+        record_own_change(connection, config, arguments.config.resolve().parent)
         done = run_until_idle(connection, config)
     print(f"Jobs done: {done}")
 
@@ -110,7 +114,7 @@ def check_work(arguments: argparse.Namespace) -> None:
     config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
         # Only looks, because taking the runner's name could stop a real start.
-        if ledger.read_rows(owner, RUNNER_IS_ON)[0]["is_on"]:
+        if ledger.is_runner_on(owner):
             print("Already running.")
         elif wait := ledger.find_wait(owner):
             print(f"{describe_wait(wait)} until {show_time(wait['next_try_at'])}.")

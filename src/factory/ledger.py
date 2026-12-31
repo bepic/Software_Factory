@@ -327,6 +327,42 @@ def hold_runner_name(connection: psycopg.Connection, name: str) -> bool:
     return connection.execute(query, [name]).fetchone()[0]
 
 
+def is_runner_on(connection: psycopg.Connection) -> bool:
+    """Say whether any runner holds its name. This doesn't take one."""
+    query = """
+    select exists (
+        select from pg_locks
+        where locktype = 'advisory' and granted
+            and database = (select oid from pg_database
+                            where datname = current_database())
+            and classid = (hashtext('factory runner')::bigint & 4294967295)::oid
+    )
+    """
+    return connection.execute(query).fetchone()[0]
+
+
+def list_factory_changes(connection: psycopg.Connection) -> list[dict[str, Any]]:
+    """List the recorded changes to the factory itself, newest first."""
+    return read_rows(
+        connection, "select * from factory.factory_change order by id desc"
+    )
+
+
+def record_factory_change(
+    connection: psycopg.Connection,
+    fingerprint: str,
+    commit_sha: str | None,
+    name: str | None,
+) -> None:
+    _call(
+        connection,
+        "record_factory_change",
+        fingerprint=fingerprint,
+        commit_sha=commit_sha,
+        name=name,
+    )
+
+
 def requeue_interrupted_jobs(
     connection: psycopg.Connection, claimed_by: str
 ) -> list[int]:

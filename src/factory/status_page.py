@@ -19,10 +19,12 @@ from factory.plan_left import (
     describe_pace,
     describe_stories_left,
 )
+from factory.since_change import describe_break, is_broken_since, split_at_last_change
 from factory.size_answer import find_change
 from factory.status import CHANGES_SHOWN, Rows, Status, read_status
+from factory.step_names import STEP_NAMES
 from factory.story_parts import find_unusable_parts
-from factory.trouble import describe_trouble
+from factory.trouble import find_troubles, list_broken_stages
 
 STYLE = """
 :root { color-scheme: light dark; --ground: light-dark(#f4f6f8, #12181f);
@@ -63,15 +65,24 @@ section::after { content: ""; display: block; height: 2rem; }
 .good { background: var(--pale-green); color: var(--green); }
 .trouble { background: var(--pale-yellow); color: var(--yellow); }
 .boxes { width: fit-content; margin: .75rem 0; }
-.boxes > div { display: flex; justify-content: space-between; gap: .375rem; }
+.boxes > div { display: flex; justify-content: space-between; align-items: flex-end;
+  gap: .375rem; }
 .boxes .mark { display: flex; box-sizing: border-box; min-width: 44px;
   min-height: 44px; align-items: center; justify-content: center;
+  text-decoration: none; }
+/* Its words stand above the boxes beside it, so that the row stays narrow. */
+.diamond { position: relative; padding-top: 1.5rem; line-height: 44px; }
+.diamond .soft { position: absolute; top: 0; left: 0; line-height: 1.5rem;
+  white-space: nowrap; }
+.diamond:last-child .soft { left: auto; right: 0; }
+.small-boxes { display: flex; flex-wrap: wrap; gap: .375rem; margin: .35rem 0; }
+.small-boxes .mark { min-width: 1rem; padding: .1rem .4rem; text-align: center;
   text-decoration: none; }
 /* Leaves room for the boxes above it, so that a tap hardly moves the page. */
 .told { scroll-margin-top: 22rem; }
 .health .path li { display: flex; justify-content: space-between; gap: 1rem;
   padding: .2rem 0; }
-.plan h4 { margin-top: 1rem; }
+.plan h4, .health h4 { margin-top: 1rem; }
 .left { display: flex; align-items: center; gap: .75rem; font-weight: 600; }
 .battery { flex: 1; height: 1.25rem; padding: 2px; border: 2px solid var(--green);
   border-radius: 6px; }
@@ -168,6 +179,10 @@ setInterval(() => {
 STORIES_IN_HEALTH = 5
 GOOD_MARK = '<span class="mark good">✓</span>'
 TROUBLE_MARK = '<span class="mark trouble">!</span>'
+DIAMOND = '<span class="diamond"><span class="soft">last change</span> ◆</span>'
+# How many changes to the factory the card lists, and how many stories from before.
+FACTORY_CHANGES_SHOWN = 10
+OLDER_STORIES_SHOWN = 10
 
 # The parts of a story in the order the owner reads them, in the owner's words.
 PART_LABELS = {
@@ -252,17 +267,6 @@ ABOUT_EFFORT_COST = (
     'workstream: see "Cost by workstream" at the bottom.'
 )
 
-# The stages of a story in order, in the owner's words.
-STEP_NAMES = {
-    "architecture_check": "Check against decisions",
-    "test_writing": "Write tests",
-    "building": "Build",
-    "reviewing": "Review",
-    "demo": "Pull request and demo",
-    "merging": "Merge",
-    "architecture_record": "Record what changed",
-}
-
 CURRENT_STATES = {
     "queued": "queued",
     "claimed": "running",
@@ -320,7 +324,9 @@ def render(status: Status, now: datetime) -> str:
     sections = [
         _summarize(status, waiting_count, blocked_count),
         _show_wait(status.wait, bool(status.queued)) if status.wait else "",
-        _show_health(status.done, blocked_count) if status.done else "",
+        _show_health(status.done, blocked_count, status.factory_changes)
+        if status.done
+        else "",
         _show_plan(status, now) if status.allowance_reports else "",
         _section(
             "What we are building and why",
@@ -422,12 +428,25 @@ def _show_other_mismatches(entry: dict[str, Any]) -> str:
     )
 
 
-def _show_health(done: Rows, blocked: int) -> str:
-    """Show whether the last stories ran well, given all finished ones, newest first."""
+def _show_health(done: Rows, blocked: int, changes: Rows) -> str:
+    """Show whether the last stories ran well, also since the factory's last change.
+
+    The finished stories and the changes come newest first.
+    """
     stories = done[:STORIES_IN_HEALTH][::-1]
-    troubled = [story for story in stories if _find_troubles(story)]
-    is_healthy = len(troubled) <= 1 and not blocked
-    result = f"{GOOD_MARK} Healthy" if is_healthy else f"{TROUBLE_MARK} Needs a look"
+    troubled = [story for story in stories if find_troubles(story)]
+    since, before = split_at_last_change(changes, done)
+    quiet = len(stories) - len(troubled)
+    summary = [f"{quiet} of your last {_count_noun(len(stories))} ran without trouble."]
+    if changes:
+        summary.append(_count_since_change(len(since)))
+    if is_broken_since(since, before):
+        result = f"{TROUBLE_MARK} Broken since your last change"
+        summary = describe_break(since, before)
+    elif len(troubled) <= 1 and not blocked:
+        result = f"{GOOD_MARK} Healthy"
+    else:
+        result = f"{TROUBLE_MARK} Needs a look"
     things = _count_things(blocked)
     link = f'<p><a href="#blocked">{things} blocked now.</a></p>' if blocked else ""
     told = "".join(
@@ -437,25 +456,18 @@ def _show_health(done: Rows, blocked: int) -> str:
     return (
         '<div class="item health"><h3>Factory health</h3>'
         f'<p class="result">{result}</p>'
-        f"<p>{len(stories) - len(troubled)} of your last "
-        f"{_count_noun(len(stories))} ran without trouble.</p>{link}"
-        f"{_show_boxes(stories)}{told}{_show_broken_steps(stories)}</div>"
+        f"{''.join(map(_show_line, summary))}{link}"
+        f"{_show_boxes(stories, since if changes else None)}{told}"
+        f"{_show_factory_changes(changes, done) if changes else ''}"
+        f"{_show_broken_steps(stories)}</div>"
     )
 
 
-def _find_troubles(story: dict[str, Any]) -> list[tuple[str, str]]:
-    """Return each stage where something went wrong and what did, oldest first."""
-    return [
-        (attempt["stage"], sentence)
-        for attempt in story["attempts"]
-        if (sentence := describe_trouble(attempt))
-    ]
-
-
-def _list_broken_stages(story: dict[str, Any]) -> list[str]:
-    """List the stages where a story had trouble, once each, in their usual order."""
-    broken = {stage for stage, _ in _find_troubles(story)}
-    return [stage for stage in STEP_NAMES if stage in broken]
+def _count_since_change(stories: int) -> str:
+    if not stories:
+        return "None has run since your last change."
+    verb = "has" if stories == 1 else "have"
+    return f"{_count_noun(stories)} {verb} run since your last change."
 
 
 def _count_noun(stories: int) -> str:
@@ -466,33 +478,89 @@ def _count_things(things: int) -> str:
     return "1 thing is" if things == 1 else f"{things} things are"
 
 
-def _show_boxes(stories: Rows) -> str:
-    """Show a mark for each story, as a link to what happened to it."""
-    boxes = ""
-    for story in stories:
-        mark, kind, words = (
-            ("!", "trouble", "trouble")
-            if _find_troubles(story)
-            else ("✓", "good", "no trouble")
-        )
-        boxes += (
-            f'<a class="mark {kind}" href="#health-{story["story_id"]}" '
-            f'aria-label="{escape(story["name"])}: {words}">{mark}</a>'
-        )
+def _show_boxes(stories: Rows, since: Rows | None) -> str:
+    """Show a box for each story, as a link to what happened to it.
+
+    A diamond stands before the first one that began since the factory's last change.
+    Without a recorded change, since is None and there is no diamond.
+    """
+    boxes = [_show_box(story, "health") for story in stories]
+    if since is not None:
+        began_since = [story in since for story in stories]
+        boxes.insert((*began_since, True).index(True), DIAMOND)
     ages = '<div class="soft"><span>older</span> <span>newest</span></div>'
     return (
-        f'<div class="boxes"><div>{boxes}</div>{ages if len(stories) > 1 else ""}</div>'
+        f'<div class="boxes"><div>{"".join(boxes)}</div>'
+        f"{ages if len(stories) > 1 else ''}</div>"
     )
+
+
+def _show_box(story: dict[str, Any], target: str) -> str:
+    """Show the mark of a story, as a link to its entry of this kind."""
+    mark, kind, words = (
+        ("!", "trouble", "trouble")
+        if find_troubles(story)
+        else ("✓", "good", "no trouble")
+    )
+    return (
+        f'<a class="mark {kind}" href="#{target}-{story["story_id"]}" '
+        f'aria-label="{escape(story["name"])}: {words}">{mark}</a>'
+    )
+
+
+def _show_factory_changes(changes: Rows, done: Rows) -> str:
+    """Show how the stories went after each change to the factory, closed at first."""
+    shown = ""
+    for change in changes[:FACTORY_CHANGES_SHOWN]:
+        # Without the changes after it, this one is the last.
+        stories, done = split_at_last_change([change], done)
+        shown += (
+            f"<h4>◆ {escape(change['name'] or 'A change without a name')}</h4>"
+            f'<p class="soft">since {show_time(change["recorded_at"])}</p>'
+            f"{_show_stories_after(stories)}"
+        )
+    _, older = split_at_last_change(changes[-1:], done)
+    if older:
+        shown += "<h4>Before changes were recorded</h4>"
+        shown += _show_stories_after(older[:OLDER_STORIES_SHOWN])
+    if len(older) > OLDER_STORIES_SHOWN:
+        shown += f'<p class="soft">Only the newest {OLDER_STORIES_SHOWN} are shown.</p>'
+    return (
+        "<details><summary>How it went after each change</summary>"
+        "<p>After a change doesn't always mean because of it.</p>"
+        f"{shown}</details>"
+    )
+
+
+def _show_stories_after(stories: Rows) -> str:
+    """Show a small box for each story, then what went wrong, the oldest first."""
+    if not stories:
+        return "<p>No story has finished.</p>"
+    boxes, lines = "", ""
+    for story in reversed(stories):
+        boxes += _show_box(story, "story")
+        if troubles := find_troubles(story):
+            # The same thing can go wrong more than once.
+            reasons = " ".join(dict.fromkeys(sentence for _, sentence in troubles))
+            lines += (
+                f"<p><b>{escape(story['name'])}.</b> {_name_broken_steps(story)} "
+                f"{escape(reasons)}</p>"
+            )
+    return f'<div class="small-boxes">{boxes}</div>{lines}'
+
+
+def _name_broken_steps(story: dict[str, Any]) -> str:
+    steps = ", ".join(STEP_NAMES[stage] for stage in list_broken_stages(story))
+    return f"Broke at: {steps}."
 
 
 def _show_told(story: dict[str, Any], later: Rows, is_first: bool) -> str:
     """Tell what happened to a story, and how the later ones went."""
-    troubles = _find_troubles(story)
+    troubles = find_troubles(story)
     lines, link = ["It ran without trouble."], ""
     if troubles:
-        steps = ", ".join(STEP_NAMES[stage] for stage in _list_broken_stages(story))
         lines = [
-            f"Broke at: {steps}.",
+            _name_broken_steps(story),
             *(sentence for _, sentence in troubles),
             f"Extra cost: {_describe_extra_cost(story)}",
             _describe_since(later),
@@ -529,7 +597,7 @@ def _describe_since(later: Rows) -> str:
     if not later:
         return "No story has finished since then."
     count = len(later)
-    quiet = sum(not _find_troubles(story) for story in later)
+    quiet = sum(not find_troubles(story) for story in later)
     everyone = "the one story after it" if count == 1 else f"all {count} stories"
     if quiet == 0:
         return f"Since then: {everyone} had trouble."
@@ -541,7 +609,7 @@ def _show_broken_steps(stories: Rows) -> str:
     """Show at which steps these stories had trouble, closed at first."""
     rows = ""
     for stage, name in STEP_NAMES.items():
-        count = sum(stage in _list_broken_stages(story) for story in stories)
+        count = sum(stage in list_broken_stages(story) for story in stories)
         shown = f"{TROUBLE_MARK} {_count_noun(count)}" if count else "no trouble"
         rows += f"<li><span>{name}</span> <span>{shown}</span></li>"
     return (

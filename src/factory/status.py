@@ -11,6 +11,8 @@ from factory.ledger import (
     count_interruptions,
     count_restarts,
     find_wait,
+    is_runner_on,
+    list_factory_changes,
     read_rows,
 )
 
@@ -35,6 +37,8 @@ class Status:
     queued: Rows
     drift: Rows
     done: Rows
+    # Changes to the factory itself, the newest first.
+    factory_changes: Rows
     changes: Rows
     examples: Rows
     story_costs: Rows
@@ -56,7 +60,7 @@ def read_status(connection: psycopg.Connection) -> Status:
         _add_attempts(connection, stopped_jobs + running + queued + drift + done)
         return Status(
             viewed_at=viewed_at,
-            runner_is_on=read_rows(connection, RUNNER_IS_ON)[0]["is_on"],
+            runner_is_on=is_runner_on(connection),
             wait=find_wait(connection),
             allowance_reports=read_rows(connection, ALLOWANCE_REPORTS),
             approved_work=read_rows(connection, APPROVED_WORK),
@@ -67,6 +71,7 @@ def read_status(connection: psycopg.Connection) -> Status:
             queued=queued,
             drift=drift,
             done=done,
+            factory_changes=list_factory_changes(connection),
             # One more than is shown, which tells whether any are left out.
             changes=read_rows(connection, CHANGES, [viewed_at, CHANGES_SHOWN + 1]),
             examples=read_rows(connection, EXAMPLES),
@@ -91,16 +96,6 @@ def _add_attempts(connection: psycopg.Connection, stories: Rows) -> None:
 
 
 ALLOWANCE_REPORTS = "select * from factory.allowance order by id"
-
-RUNNER_IS_ON = """
-select exists (
-    select from pg_locks
-    where locktype = 'advisory' and granted
-        and database = (select oid from pg_database
-                        where datname = current_database())
-        and classid = (hashtext('factory runner')::bigint & 4294967295)::oid
-) as is_on
-"""
 
 # Both amounts stay empty when no run has recorded any.
 SUM_COSTS = """select sum(charged_cost_usd) as charged_usd,
