@@ -269,7 +269,8 @@ def find_commit(repository: Path, ref: str) -> str:
 def find_unchanged_branch(repository: Path, commit: str) -> str | None:
     """Return the branch commit that a merge took over with exactly its content.
 
-    None if the commit is no merge, or if the branch lacked something from before it.
+    None if the commit is no merge, if the branch lacked something that was there
+    before the merge, or if the merge has other content than the branch.
     """
     _, *parents = run_git(
         repository, "rev-list", "--parents", "--max-count=1", commit
