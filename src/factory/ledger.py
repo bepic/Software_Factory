@@ -532,6 +532,32 @@ def list_story_states(connection: psycopg.Connection) -> list[dict[str, Any]]:
     )
 
 
+def has_passed_on_github(connection: psycopg.Connection, commit: str) -> bool:
+    """Say whether GitHub's checks passed for a story's commit."""
+    rows = read_rows(
+        connection,
+        "select from factory.job join factory.verdict on verdict.job_id = job.id "
+        "where job.stage = 'demo' and job.commit_sha = %s "
+        # Recorded only once the checks have passed. An owner's yes has no evidence.
+        "and verdict.evidence ? 'pull_request'",
+        [commit],
+    )
+    return rows != []
+
+
+def list_reviews(connection: psycopg.Connection, story_id: int) -> list[dict[str, Any]]:
+    """List what the runner recorded after the reviewer ran, newest first."""
+    return read_rows(
+        connection,
+        "select job.commit_sha, verdict.result, verdict.reason, verdict.evidence "
+        "from factory.job join factory.verdict on verdict.job_id = job.id "
+        "where job.story_id = %s and job.stage = 'reviewing' "
+        # Without a run it is an owner's answer, or the handover of their change.
+        "and verdict.run_id is not null order by verdict.id desc",
+        [story_id],
+    )
+
+
 def record_drift(connection: psycopg.Connection, found: list[dict[str, Any]]) -> None:
     """Replace the open flags with what was found now."""
     _call(connection, "record_drift", found=Jsonb(found))

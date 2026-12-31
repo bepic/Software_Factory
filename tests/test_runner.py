@@ -86,6 +86,21 @@ def test_bad_new_tests_go_back_once_then_to_the_owner(story, test, problem):
     assert problem in " ".join(story.last_verdict()["evidence"]["problems"])
 
 
+def test_only_deleting_tests_is_refused_for_that_alone(story):
+    """After a skipped run, every test that is left is refused as a new one."""
+    story.run()
+    body = {"criteria": ["Less"], "demoable": False, "before": "No", "after": "Yes"}
+    draft = ledger.Draft("story", "Subtract numbers", body, "Needed")
+    proposal_id = ledger.propose_as_person(story.owner, story.person_id, draft)
+    ledger.approve_proposal(story.owner, proposal_id, story.person_id)
+    delete = {"shell": "rm -f tests/acceptance/test_add.py"}
+    story.run(test_writing=[{}, delete, delete])
+
+    assert story.list_stages()[-1] == ("test_writing", 1, "waiting_on_owner")
+    problems = story.last_verdict()["evidence"]["problems"]
+    assert problems == ["No test fails before the build"]
+
+
 def test_a_failing_build_gets_two_fix_rounds_then_the_owner(story):
     wrong = [
         {"write": {"calculator.py": f"def add(a, b):\n    return {number}\n"}}

@@ -2,7 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
+from factory import ledger
 from factory.agent_runs import ask_agent
 from factory.checks import (
     install,
@@ -14,13 +16,21 @@ from factory.github import CHECKS_FAILED
 from factory.ledger import NextJob, Result
 from factory.processes import CommandResult
 from factory.reports import (
+    NO_TEST_FAILS,
     UnreadableReport,
     explain_bad_first_failure,
     list_broken,
 )
 from factory.size_answer import find_requested_change, tell_lead, tell_reviewer
-from factory.step import CannotContinue, Step, ask_owner, block, send_back
-from factory.workspace import contains_commit
+from factory.step import (
+    NO_FIX_ROUNDS_LEFT,
+    CannotContinue,
+    Step,
+    ask_owner,
+    block,
+    send_back,
+)
+from factory.workspace import contains_commit, find_unchanged_branch
 
 GITHUB_FAILED_TOO = "GitHub's checks failed too. This is what they said:"
 
@@ -40,7 +50,8 @@ def check_architecture(step: Step) -> Result:
 
 
 def write_tests(step: Step) -> Result:
-    already_passing = _confirm_existing_tests_pass(step)
+    has_passed = _has_passed_on_github(step)
+    already_passing = set() if has_passed else _confirm_tests_pass(step, [])
     work = ask_agent(step, "test_writer")
     if work.answer.verdict != "passed":
         return ask_owner(step, work.answer)
@@ -48,6 +59,11 @@ def write_tests(step: Step) -> Result:
         return _send_tests_back(step, ["No test was written"])
     commit = step.workspace.commit(f"Test: {step.context['story_name']}")
     locked = step.workspace.hash_files(work.changes)
+    if not locked:
+        # Files were only deleted. With none to name, all existing tests would run.
+        return _refuse_tests(step, [NO_TEST_FAILS], commit)
+    if has_passed:
+        already_passing = _confirm_older_versions_pass(step, commit)
     try:
         _, cases = run_tests(step.config, step.workspace, list(locked))
     except UnreadableReport as problem:
@@ -126,7 +142,8 @@ def review(step: Step) -> Result:
     # next step opens it again, and blocks the story if that fails too.
     opened = _open_pull_request(step)
     diff = step.workspace.diff(step.config.base_ref)
-    answer = ask_agent(step, "reviewer", diff=diff, **tell_reviewer(verdicts)).answer
+    details = tell_reviewer(verdicts) | _tell_since_last_review(step)
+    answer = ask_agent(step, "reviewer", diff=diff, **details).answer
     if answer.verdict == "ask_owner":
         return ask_owner(step, answer)
     if answer.verdict == "failed":
@@ -253,6 +270,30 @@ def _hand_change_to_lead(step: Step) -> Result:
     )
 
 
+def _tell_since_last_review(step: Step) -> dict[str, Any]:
+    """Return what the reviewer's task adds if it reviewed an earlier commit."""
+    reviews = ledger.list_reviews(step.connection, step.story_id)
+    last = next(filter(_is_finished_review, reviews), None)
+    if last is None or last["commit_sha"] == step.start_commit:
+        return {}
+    problems = [
+        problem
+        for problem in last["evidence"].get("problems", [])
+        # With the line break, because the reviewer may quote these words.
+        if not problem.startswith(f"{GITHUB_FAILED_TOO}\n")
+    ]
+    changes = step.workspace.diff(last["commit_sha"])
+    return {"since_last_review": {"your_problems": problems, "changes": changes}}
+
+
+def _is_finished_review(verdict: dict[str, Any]) -> bool:
+    """Tell a review that passed or failed from a blocked one or a question."""
+    return verdict["result"] in ("passed", "failed") or (
+        verdict["result"] == "waiting_on_owner"
+        and verdict["reason"].endswith(NO_FIX_ROUNDS_LEFT)
+    )
+
+
 def _open_pull_request(step: Step) -> CommandResult:
     """Push the story's commit, and open a pull request if none is open."""
     return _run_github(step, step.config.commands.open_pull_request)
@@ -296,9 +337,29 @@ def _send_tests_back(step: Step, problems: list[str]) -> Result:
     )
 
 
-def _confirm_existing_tests_pass(step: Step) -> set[str]:
+def _has_passed_on_github(step: Step) -> bool:
+    """Say whether the ledger shows that exactly these files passed on GitHub."""
+    branch = find_unchanged_branch(step.config.repository, step.start_commit)
+    return branch is not None and ledger.has_passed_on_github(step.connection, branch)
+
+
+def _confirm_older_versions_pass(step: Step, commit: str) -> set[str]:
+    """Run the test files that were edited, with all files as before the step."""
+    edited = step.workspace.list_edited(step.start_commit)
+    if not edited:
+        return set()
+    # The new tests leave the workspace for this run, so a stop would lose them.
+    step.workspace.replace_unfinished(commit)
+    step.workspace.reset(step.start_commit)
+    passing = _confirm_tests_pass(step, edited)
+    step.workspace.reset(commit)
+    return passing
+
+
+def _confirm_tests_pass(step: Step, paths: list[str]) -> set[str]:
+    """Return the names of the existing tests that pass, in these files or in all."""
     try:
-        result, cases = run_tests(step.config, step.workspace, [])
+        result, cases = run_tests(step.config, step.workspace, paths)
     except UnreadableReport as problem:
         raise CannotContinue(f"The existing tests did not run: {problem}") from problem
     # Test tools report an error when a new project has no tests yet.

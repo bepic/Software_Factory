@@ -99,9 +99,9 @@ class Workspace:
             kept = self._git("commit-tree", tree, "-p", start, "-m", "Unfinished")
         run_git(self.repository, "update-ref", self._unfinished, kept.strip())
 
-    def refuse_unfinished(self, start: str) -> None:
-        """Make sure that nothing is kept, even if the runner stops right now."""
-        run_git(self.repository, "update-ref", self._unfinished, start)
+    def replace_unfinished(self, commit: str) -> None:
+        """Set what the next start brings back, even if the runner stops right now."""
+        run_git(self.repository, "update-ref", self._unfinished, commit)
 
     def bring_back_unfinished(self) -> list[str]:
         """Add the stored changes to a workspace that has none, and list them."""
@@ -135,6 +135,14 @@ class Workspace:
         self._git("add", "--all")
         names = self._git(
             "diff", "--cached", "--name-only", "--no-renames", "-z", since
+        )
+        return [name for name in names.split("\0") if name]
+
+    def list_edited(self, since: str) -> list[str]:
+        """List the committed files that a commit already had in another version."""
+        names = self._git(
+            *("diff", "--name-only", "--no-renames", "--diff-filter=MT", "-z"),
+            *(since, "HEAD"),
         )
         return [name for name in names.split("\0") if name]
 
@@ -256,6 +264,25 @@ def run_git(
 
 def find_commit(repository: Path, ref: str) -> str:
     return run_git(repository, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+
+
+def find_unchanged_branch(repository: Path, commit: str) -> str | None:
+    """Return the branch commit that a merge took over with exactly its content.
+
+    None if the commit is no merge, or if the branch lacked something from before it.
+    """
+    _, *parents = run_git(
+        repository, "rev-list", "--parents", "--max-count=1", commit
+    ).split()
+    if len(parents) != 2:
+        return None
+    before, branch = parents
+    if not contains_commit(repository, branch, before):
+        return None
+    merged_files, branch_files = run_git(
+        repository, "rev-parse", f"{commit}^{{tree}}", f"{branch}^{{tree}}"
+    ).split()
+    return branch if merged_files == branch_files else None
 
 
 def contains_commit(repository: Path, ref: str, commit: str) -> bool:
