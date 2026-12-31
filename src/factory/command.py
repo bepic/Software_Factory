@@ -69,6 +69,10 @@ def read_arguments() -> argparse.Namespace:
         command.add_argument("item", help="such as p12, j7 or e3")
         command.add_argument("reason", nargs="?" if name == "approve" else None)
         command.set_defaults(approved=name == "approve")
+    # The ledger refuses a row that is too short, in words that say why.
+    add(
+        "row", approve_row, "approve several stories, built in this order"
+    ).add_argument("items", nargs="*", metavar="item", help="such as p12")
     change = add("change", request_change, "ask for a change to a large story")
     change.add_argument("item", help="a question about size, such as j7")
     change.add_argument("note", help="what the lead should change")
@@ -157,6 +161,17 @@ def decide(arguments: argparse.Namespace) -> None:
         )
         write_status_page(owner, config.status_page)
     print("Approved" if arguments.approved else "Declined", arguments.item)
+
+
+def approve_row(arguments: argparse.Namespace) -> None:
+    config = load_config(arguments.config)
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        person_id = ledger.find_only_person(owner)
+        names = ledger.approve_row(owner, arguments.items, person_id)
+        write_status_page(owner, config.status_page)
+    print(f"Approved {len(names)} stories. They are built in this order:")
+    for position, name in enumerate(names, start=1):
+        print(f"{position}. {name}")
 
 
 def request_change(arguments: argparse.Namespace) -> None:

@@ -61,8 +61,8 @@ def _ask_after_too_many_interruptions(
     """Ask the owner now rather than after the wait. False if there is no need."""
     if ledger.read_interruptions(connection, job_id).count < MOST_INTERRUPTIONS:
         return False
-    # The job was the oldest in the queue, so this claims the same one again.
-    return do_job(connection, config, ledger.claim_job(connection, config.runner_name))
+    ledger.claim_job(connection, config.runner_name, job_id)
+    return do_job(connection, config, job_id)
 
 
 def take_runner_name(connection: psycopg.Connection, config: Config) -> None:

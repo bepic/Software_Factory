@@ -172,6 +172,13 @@ def decide(
     )
 
 
+def approve_row(
+    connection: psycopg.Connection, items: list[str], person_id: int
+) -> list[str]:
+    """Approve new stories, to be built in this order. Returns their names."""
+    return _call(connection, "approve_row", items=items, person_id=person_id)
+
+
 def is_waiting_about_size(connection: psycopg.Connection, item: str) -> bool:
     """Tell whether an item is a question about size that has no answer yet."""
     rows = read_rows(
@@ -205,9 +212,11 @@ def write_note(
     )
 
 
-def claim_job(connection: psycopg.Connection, claimed_by: str) -> int | None:
-    """Claim the oldest queued job. Returns None when nothing is queued."""
-    return _call(connection, "claim_job", claimed_by=claimed_by)
+def claim_job(
+    connection: psycopg.Connection, claimed_by: str, job_id: int | None = None
+) -> int | None:
+    """Claim this job, or else the oldest that can start. None if there is none."""
+    return _call(connection, "claim_job", claimed_by=claimed_by, job_id=job_id)
 
 
 def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, Any]:
@@ -451,7 +460,8 @@ def find_work(connection: psycopg.Connection, claimed_by: str) -> dict[str, Any]
         "select job.stage, story.name from factory.job "
         "join factory.entity story on story.id = job.story_id "
         "where (job.state = 'claimed' and job.claimed_by = %s) "
-        "or (job.state = 'queued' and ("
+        "or (job.state = 'queued' "
+        "and job.story_id not in (select story_id from factory.held_back_story) and ("
         f"exists ({_list_requeuings('job.id')}) or not exists ("
         "select from factory.drift_flag flag "
         "where flag.story_id = job.story_id and flag.resolved_at is null))) "
