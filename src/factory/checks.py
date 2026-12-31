@@ -72,6 +72,19 @@ def install(config: Config, workspace: Workspace) -> None:
         raise CannotContinue(f"Installing failed: {result.output}")
 
 
+def find_style_problems(config: Config, workspace: Workspace) -> list[str]:
+    """Run the linter and the format check."""
+    problems = []
+    for name, command in (
+        ("linter", config.commands.lint),
+        ("format check", config.commands.check_format),
+    ):
+        result = run_project_command(config, workspace, command)
+        if result.exit_code != 0:
+            problems.append(f"The {name} failed: {result.output}")
+    return problems
+
+
 def run_tests(
     config: Config, workspace: Workspace, paths: list[str]
 ) -> tuple[CommandResult, list[TestCase]]:

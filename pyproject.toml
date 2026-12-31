@@ -7,6 +7,7 @@ dependencies = ["psycopg[binary]>=3.2"]
 
 [project.scripts]
 factory = "factory.command:main"
+factory-check-new-tests = "factory.new_tests:main"
 factory-claude = "factory.agents.claude_code:main"
 factory-github = "factory.github:main"
 factory-sizes = "factory.sizes:main"

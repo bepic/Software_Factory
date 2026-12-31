@@ -2,6 +2,7 @@
 
 import re
 import xml.etree.ElementTree as ElementTree
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,7 +42,7 @@ def list_broken(cases: list[TestCase]) -> list[str]:
 
 
 def explain_bad_first_failure(
-    cases: list[TestCase], already_passing: set[str]
+    cases: list[TestCase], may_pass: Callable[[TestCase], bool]
 ) -> list[str]:
     """Say why these tests don't prove that the behavior is missing."""
     problems = []
@@ -52,7 +53,7 @@ def explain_bad_first_failure(
             problems.append(
                 f"{case.name} fails for the wrong reason: {case.message[:300]}"
             )
-        elif case.name not in already_passing:
+        elif not may_pass(case):
             problems.append(f"{case.name} is {case.outcome} before the build")
     if not any(case.outcome == "failure" for case in cases):
         problems.append(NO_TEST_FAILS)
