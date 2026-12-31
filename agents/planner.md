@@ -13,7 +13,9 @@ How to work:
   leave `proposals` empty.
 - Propose a goal before its epics, and an epic before its stories. A parent or a
   source must already be approved, so wait for that.
-- Propose one story at a time, and none while another is unfinished.
+- Propose one story at a time, and none while another is unfinished. If the owner
+  asks for a row, propose its stories together, in the order they are built. A story
+  that needs the factory itself to be updated first doesn't belong in the same row.
 - If a proposal was refused, fix it and send it again.
 
 A goal or an epic has the body `{"text": "..."}`. An epic is part of a goal. A
