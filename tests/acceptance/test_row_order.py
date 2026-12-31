@@ -149,7 +149,7 @@ def test_the_owners_answer_decides_which_story_goes_on(
 
 
 def test_the_second_story_is_built_on_the_first(factory, logins):
-    """The second starts from an old main, or the row skips a demo or adds one."""
+    """The second starts from an old main, or the row stops for a demo."""
     items = [
         propose(factory, "First", body=describe(demoable=True)),
         propose(factory, "Second", body=describe(demoable=False)),
@@ -160,12 +160,8 @@ def test_the_second_story_is_built_on_the_first(factory, logins):
     )
 
     run_to_the_end(factory, logins)
-    assert list_story_stages(factory, "First")[-1] == ("demo", "waiting_on_owner")
-    assert list_story_stages(factory, "Second") == [(FIRST_STEP, "queued")]
-    factory.answer(approved=True)
-    run_to_the_end(factory, logins)
 
-    # The second has nothing to see, so it merges without a question.
+    # Only the first has something to see, but neither waits for the owner.
     assert list_story_stages(factory, "First") == ALL_PASSED
     assert list_story_stages(factory, "Second") == ALL_PASSED
     built = find_commit_of(factory, "First", "building")

@@ -12,6 +12,8 @@ NEEDED = {
     "a fix": ("fix", "approval", "demo", "locked test", "reviewer"),
     "taking a story out": ("by hand", "pull request", "revers", "next card"),
     "no test of the whole": ("row", "test", "whole"),
+    "no stop for demos": ("row", "stop", "demo", "question"),
+    "not yet": ("not yet", "factory decline r"),
 }
 
 

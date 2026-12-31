@@ -14,7 +14,6 @@ from final_yes import (
     find_question,
     list_cards,
     list_stories_on,
-    pass_demo,
     read_card,
     tidy,
     write_story_script,
@@ -39,7 +38,8 @@ MERGED_IN_ROW = (
     "Factory: It is in main. The factory you use changes only after your final yes."
 )
 MERGED_OUTSIDE = "Factory: The change is now part of your factory."
-LAST_OLD_MIGRATION = "0009_row.sql"
+# The last change to the ledger before rows needed a final yes.
+BEFORE_FINAL_YES = "0009_row.sql"
 
 
 def read_state(factory, name):
@@ -75,12 +75,12 @@ def add_outside(factory, logins, name, part_of_id=None):
 
 def test_all_stories_become_merged_with_the_yes(factory, logins):
     """A story claims to be in your factory too early, or only one changes."""
-    write_story_script(factory)
+    write_story_script(factory, architecture_check=[PASS, ASK])
     start_row(factory, logins, "First", "Second")
     run_to_the_end(factory, logins)
-    pass_demo(factory, logins, "First")
     assert read_state(factory, "First") == BUILT
-    pass_demo(factory, logins, "Second")
+    approve(factory, logins, find_question(factory, "Second", "architecture_check"))
+    run_to_the_end(factory, logins)
 
     names = ("First", "Second")
     for name in names:
@@ -104,7 +104,7 @@ def test_all_stories_become_merged_with_the_yes(factory, logins):
 def test_an_effort_counts_built_stories_last(factory, logins):
     """An effort counts a story as merged that still needs your final yes."""
     effort_id = add(factory, "epic", "Lantern")
-    write_story_script(factory, architecture_check=[PASS, ASK])
+    write_story_script(factory, architecture_check=[PASS, ASK, PASS, ASK])
     add_outside(factory, logins, "Opener", effort_id)
     add_outside(factory, logins, "Lost", effort_id)
     end_question(factory, logins, "Lost")
@@ -114,8 +114,7 @@ def test_an_effort_counts_built_stories_last(factory, logins):
     ]
     approve_row(factory, logins, *items)
     run_to_the_end(factory, logins)
-    pass_demo(factory, logins, "First")
-    find_question(factory, "Second", "demo")
+    find_question(factory, "Second", "architecture_check")
 
     assert (
         "5 stories in this effort 1 merged, 2 under way, 1 ended without merging, "
@@ -143,7 +142,6 @@ def test_changes_and_costs_say_merged_at_once(factory, logins):
     write_story_script(factory, architecture_check=[spend])
     start_row(factory, logins, "First", "Second")
     run_to_the_end(factory, logins)
-    pass_demo(factory, logins, "First")
     assert read_state(factory, "First") == BUILT
 
     changes = read_section(factory, "Changed ")
@@ -152,19 +150,21 @@ def test_changes_and_costs_say_merged_at_once(factory, logins):
     assert re.search(r"\bMerged\b.* First 9 \$0\.50 \$0\.50\b", costs), costs
 
 
-def approve_old_row(test_ledger, folder, monkeypatch):
-    """Approve a row in a ledger from before the final yes. Returns the owner's id."""
+def approve_old_row(
+    test_ledger, folder, monkeypatch, last_migration=BEFORE_FINAL_YES, demoable=False
+):
+    """Approve a row in an older ledger, and update it. Returns the owner's id."""
     old = folder / "old" / "migrations"
     old.mkdir(parents=True)
     for path in files("factory").joinpath("migrations").iterdir():
-        if path.name.endswith(".sql") and path.name <= LAST_OLD_MIGRATION:
+        if path.name.endswith(".sql") and path.name <= last_migration:
             shutil.copy(str(path), old)
     with monkeypatch.context() as patch:
         patch.setattr("factory.migrate.files", lambda _package: old.parent)
         set_up_ledger(test_ledger.admin_address, test_ledger.logins)
     with ledger.connect(test_ledger.logins.owner) as owner:
         person_id = ledger.register_entity(owner, "person", "Test owner")
-        body = describe(demoable=False)
+        body = describe(demoable)
         items = []
         for name in ("First", "Second"):
             draft = ledger.Draft("story", name, body, "Needed")

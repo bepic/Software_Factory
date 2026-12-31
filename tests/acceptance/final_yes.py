@@ -19,10 +19,6 @@ WARNINGS = (
     "before your yes. If a story was taken out of main by hand, don't approve this "
     "card. Wait for the next one."
 )
-HOW_TO_ANSWER = (
-    "If something is wrong, don't approve. Ask the planner for a fix. The row stays "
-    "open."
-)
 BUSY = "Another story is being built. You can answer when it has finished."
 BUILT = "built, waiting for your final yes"
 QUIET = "Nothing is running. Nothing waits for you."
@@ -132,6 +128,23 @@ def find_item(factory):
     found = re.search(r"\bfactory approve (r\d+)\b", read_card(factory))
     assert found, "The card doesn't say how to approve it"
     return found[1]
+
+
+def describe_answers(item):
+    """Return the lines of a card that say how to answer it."""
+    return (
+        f"Yes: factory approve {item} "
+        f'Not yet: factory decline {item} "what is wrong" '
+        '"Not yet" keeps your note. No story ends, and nothing leaves main.'
+    )
+
+
+def describe_not_yet(note):
+    """Return what a card adds after the owner said "not yet" with this note."""
+    return (
+        f'Not yet. Your note: "{note}" This card gets a new number after the next '
+        "story is merged. You can still say yes to this version."
+    )
 
 
 def list_stories_on(card):

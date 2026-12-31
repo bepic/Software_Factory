@@ -17,12 +17,12 @@ from claude_limits import (
 from final_yes import (
     ASK,
     BUSY,
-    HOW_TO_ANSWER,
     ONE_QUESTION,
     PASS,
     QUIET,
     WARNINGS,
     approve,
+    describe_answers,
     end_question,
     find_item,
     find_main,
@@ -81,11 +81,20 @@ def test_the_card_appears_when_you_end_the_last_story(
 ):
     """The card comes too early, needs a new start, or misses a part."""
     write_story_script(factory, architecture_check=[PASS, PASS, ASK])
-    start_row(factory, logins, *NAMES)
+    signs = ["You see first what needs you", "The <b>rest</b> comes below"]
+    # The second story is without such a list, and the last one ends.
+    bodies = [
+        NEW_BODY | {"worked_when": signs},
+        describe(),
+        NEW_BODY | {"worked_when": ["You see what comes next"]},
+    ]
+    items = [
+        propose(factory, name, body=body)
+        for name, body in zip(NAMES, bodies, strict=True)
+    ]
+    approve_row(factory, logins, *items)
     run_to_the_end(factory, logins)
-    for name in NAMES[:2]:
-        assert list_final_cards(factory) == [], f"A card before {name} was merged"
-        pass_demo(factory, logins, name)
+    find_question(factory, NAMES[2], "architecture_check")
     assert list_final_cards(factory) == [], "A card before the last story ended"
     let_time_pass(3 * DAY)
 
@@ -98,9 +107,9 @@ def test_the_card_appears_when_you_end_the_last_story(
     card = read_card_of(page)
     assert card in [
         f"Try these stories together · since {show_time(moment)} 1. {NAMES[0]} "
-        f"2. {NAMES[1]} 3. {NAMES[2]}: ended, not in this version {WARNINGS} "
-        f"Version to try: {find_main(factory)} Yes: factory approve "
-        f"{find_item(factory)} {HOW_TO_ANSWER}"
+        f"{signs[0]} {signs[1]} 2. {NAMES[1]} "
+        f"3. {NAMES[2]}: ended, not in this version {WARNINGS} "
+        f"Version to try: {find_main(factory)} {describe_answers(find_item(factory))}"
         for moment in (started, ended)
     ]
     assert find_part(page, find_only_card(page)) == "Waiting on you"
@@ -161,8 +170,32 @@ def test_the_version_contains_a_story_from_outside_the_row(factory, logins):
 
     card = read_card(factory)
     assert f"Version to try: {find_main(factory)} " in card
-    stories = "1. First 2. Second: ended, not in this version"
-    assert list_stories_on(card) == stories
+    assert list_stories_on(card) == (
+        "1. First 2. Second: ended, not in this version Also in this version: Outside"
+    )
+
+
+def test_the_card_names_what_else_was_merged_since_the_row_was_approved(
+    factory, logins
+):
+    """A story is missing because you approved it before the row, or one is too much."""
+    write_story_script(factory, architecture_check=[PASS, ASK])
+    body = describe(demoable=False)
+    approve(factory, logins, propose(factory, "Before", body=body))
+    run_to_the_end(factory, logins)
+    # Approved before the row, and built after that.
+    for name in ("Ended", "Waited", "Later"):
+        approve(factory, logins, propose(factory, name, body=body))
+    start_row(factory, logins, "First", "Second", demoable=False)
+    run_to_the_end(factory, logins)
+    end_question(factory, logins, "Ended")
+
+    stories = list_stories_on(read_card(factory))
+    start = "1. First 2. Second Also in this version: "
+    assert stories.startswith(start), stories
+    others = stories.removeprefix(start)
+    found = re.findall("Before|Ended|Waited|Later|First|Second", others)
+    assert sorted(found) == ["Later", "Waited"]
 
 
 def test_a_row_without_a_merge_closes_without_a_card(factory, logins):
@@ -218,9 +251,6 @@ def test_a_stop_in_the_last_step_leaves_one_card(factory, logins, monkeypatch, s
         }
     write_story_script(factory, **script)
     start_row(factory, logins, "First", "Second")
-    run_to_the_end(factory, logins)
-    pass_demo(factory, logins, "First")
-    approve(factory, logins, find_question(factory, "Second", "demo"))
     if stop == "killed":
         stop_during(factory, logins, "architecture_record")
     else:
@@ -261,19 +291,6 @@ def test_the_yes_names_the_version_until_the_next_merge(factory, logins, merged)
     assert "You said yes to" not in read_home(factory)
 
 
-def test_a_no_changes_nothing(factory, logins):
-    """A no closes the row, or you don't learn what to do instead."""
-    finish_row(factory, logins, "First", "Second")
-    card, item = read_card(factory), find_item(factory)
-
-    assert refuse(factory, logins, "decline", item, "Too slow") == (
-        "This card takes only a yes. Don't approve it, and the row stays open."
-    )
-
-    assert read_card(factory) == card
-    approve(factory, logins, item)
-
-
 def test_a_fix_brings_the_card_back_with_a_new_version(
     factory,
     logins,
@@ -294,7 +311,7 @@ def test_a_fix_brings_the_card_back_with_a_new_version(
     assert version != old_version
     card = read_card(factory)
     assert f"Version to try: {version} " in card
-    assert list_stories_on(card) == "1. First 2. Second"
+    assert list_stories_on(card) == "1. First 2. Second Also in this version: Fix"
     new_item = find_item(factory)
     assert new_item != old_item
     assert refuse(factory, logins, "approve", old_item)
