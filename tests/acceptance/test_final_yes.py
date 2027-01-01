@@ -16,13 +16,13 @@ from claude_limits import (
 )
 from final_yes import (
     ASK,
-    BUSY,
     ONE_QUESTION,
     PASS,
     QUIET,
     WARNINGS,
     approve,
     describe_answers,
+    describe_unfinished,
     end_question,
     find_item,
     find_main,
@@ -226,8 +226,11 @@ def test_the_card_counts_only_while_you_can_answer_it(factory, logins):
     assert "1 story is queued. Nothing waits for you." in page.read_shown()
     assert read_title(page).startswith("(0)")
     version = find_main(factory)
-    assert read_card_of(page).endswith(f"{WARNINGS} Version to try: {version} {BUSY}")
-    assert "Outside" in refuse(factory, logins, "approve", item)
+    busy = describe_unfinished("Outside")
+    assert read_card_of(page).endswith(f"{WARNINGS} Version to try: {version} {busy}")
+    assert refuse(factory, logins, "approve", item) == (
+        'The story "Outside" is not finished yet. You can answer when it has finished.'
+    )
 
     # Its own question is the only one that counts now.
     run_to_the_end(factory, logins)

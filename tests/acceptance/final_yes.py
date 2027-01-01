@@ -19,7 +19,6 @@ WARNINGS = (
     "before your yes. If a story was taken out of main by hand, don't approve this "
     "card. Wait for the next one."
 )
-BUSY = "Another story is being built. You can answer when it has finished."
 BUILT = "built, waiting for your final yes"
 QUIET = "Nothing is running. Nothing waits for you."
 ONE_QUESTION = "Nothing is running. 1 question waits for you."
@@ -137,6 +136,11 @@ def describe_answers(item):
         f'Not yet: factory decline {item} "what is wrong" '
         '"Not yet" keeps your note. No story ends, and nothing leaves main.'
     )
+
+
+def describe_unfinished(*names):
+    """Return the line of a card that can't be answered before these stories finish."""
+    return f"This card waits for: {', '.join(names)}. You can answer after that."
 
 
 def describe_not_yet(note):
