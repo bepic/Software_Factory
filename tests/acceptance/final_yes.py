@@ -151,6 +151,15 @@ def describe_not_yet(note):
     )
 
 
+def list_lines_while_unfinished(note, *names):
+    """Return the lines that end a card after "not yet" while stories are unfinished."""
+    return [
+        f'Not yet. Your note: "{note}"',
+        describe_unfinished(*names),
+        "This card gets a new number after the next story is merged.",
+    ]
+
+
 def list_stories_on(card):
     """Return the part of a card's text that lists the stories."""
     found = re.search(r"\d\d:\d\d (1\. .*?) These stories are in main,", card)
