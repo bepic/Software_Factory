@@ -332,9 +332,7 @@ def render(status: Status, now: datetime) -> str:
     question = status.final_question
     is_asking = question is not None and question["approved_at"] is None
     # Goals and efforts are neither finished nor unfinished.
-    unfinished = [
-        entry["name"] for entry in status.approved_work if entry["finished"] is False
-    ]
+    unfinished = [entry for entry in status.approved_work if entry["finished"] is False]
     waiting_count = (
         len(waiting)
         + len(status.proposals)
@@ -691,11 +689,10 @@ def _show_version_to_use(question: dict[str, Any]) -> str:
     )
 
 
-def _show_final_question(question: dict[str, Any], unfinished: list[str]) -> str:
+def _show_final_question(question: dict[str, Any], unfinished: Rows) -> str:
     """Show the card of a finished row, which can't be answered during other work."""
     stories = "".join(
-        f'<li><a href="#story-{story["id"]}">{escape(story["name"])}</a>'
-        f"{_show_signs(story['worked_when'])}</li>"
+        f"<li>{_link_name(story)}{_show_signs(story['worked_when'])}</li>"
         if story["merged"]
         else f"<li>{escape(story['name'])}: ended, not in this version</li>"
         for story in question["stories"]
@@ -712,7 +709,7 @@ def _show_final_question(question: dict[str, Any], unfinished: list[str]) -> str
     )
 
 
-def _show_answers(question: dict[str, Any], unfinished: list[str]) -> str:
+def _show_answers(question: dict[str, Any], unfinished: Rows) -> str:
     """Show how to answer the card, or what it waits for, and the last "not yet"."""
     said = renewal = ""
     if question["not_yet_note"] is not None:
@@ -721,9 +718,9 @@ def _show_answers(question: dict[str, Any], unfinished: list[str]) -> str:
         if not unfinished:
             renewal += " You can still say yes to this version."
     if unfinished:
-        names = ", ".join(unfinished)
-        wait = f"This card waits for: {names}. You can answer after that."
-        return "".join(map(_show_line, (said, wait, renewal)))
+        names = ", ".join(map(_link_name, unfinished))
+        wait = f"<p>This card waits for: {names}. You can answer after that.</p>"
+        return f"{_show_line(said)}{wait}{_show_line(renewal)}"
     item = f"r{question['id']}"
     return (
         f"<p>Yes: <code>factory approve {item}</code></p>"
@@ -731,6 +728,11 @@ def _show_answers(question: dict[str, Any], unfinished: list[str]) -> str:
         '<p>"Not yet" keeps your note. No story ends, and nothing leaves main.</p>'
         f"{_show_line(said)}{_show_line(renewal)}"
     )
+
+
+def _link_name(story: dict[str, Any]) -> str:
+    """Show the name of a story as a link to its entry."""
+    return f'<a href="#story-{story["id"]}">{escape(story["name"])}</a>'
 
 
 def _show_signs(worked_when: Any) -> str:
