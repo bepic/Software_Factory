@@ -701,24 +701,35 @@ def _show_final_question(question: dict[str, Any], unfinished: list[str]) -> str
         for story in question["stories"]
     )
     others = ", ".join(question["other_stories"])
-    item = f"r{question['id']}"
-    answer = (
-        _show_line(
-            f"This card waits for: {', '.join(unfinished)}. You can answer after that."
-        )
-        if unfinished
-        else f"<p>Yes: <code>factory approve {item}</code></p>"
-        f'<p>Not yet: <code>factory decline {item} "what is wrong"</code></p>'
-        '<p>"Not yet" keeps your note. No story ends, and nothing leaves main.</p>'
-    )
     return _item(
         "Try these stories together",
         f"since {show_time(question['asked_at'])}",
         f"<ol>{stories}</ol>"
         f"{_show_line(f'Also in this version: {others}' if others else '')}"
         f"{''.join(map(_show_line, WARNINGS_BEFORE_YES))}"
-        f"<p>Version to try: <code>{_shorten(question['version'])}</code></p>{answer}"
-        f"{_show_not_yet(question['not_yet_note'])}",
+        f"<p>Version to try: <code>{_shorten(question['version'])}</code></p>"
+        f"{_show_answers(question, unfinished)}",
+    )
+
+
+def _show_answers(question: dict[str, Any], unfinished: list[str]) -> str:
+    """Show how to answer the card, or what it waits for, and the last "not yet"."""
+    said = renewal = ""
+    if question["not_yet_note"] is not None:
+        said = f'Not yet. Your note: "{question["not_yet_note"]}"'
+        renewal = "This card gets a new number after the next story is merged."
+        if not unfinished:
+            renewal += " You can still say yes to this version."
+    if unfinished:
+        names = ", ".join(unfinished)
+        wait = f"This card waits for: {names}. You can answer after that."
+        return "".join(map(_show_line, (said, wait, renewal)))
+    item = f"r{question['id']}"
+    return (
+        f"<p>Yes: <code>factory approve {item}</code></p>"
+        f'<p>Not yet: <code>factory decline {item} "what is wrong"</code></p>'
+        '<p>"Not yet" keeps your note. No story ends, and nothing leaves main.</p>'
+        f"{_show_line(said)}{_show_line(renewal)}"
     )
 
 
@@ -726,16 +737,6 @@ def _show_signs(worked_when: Any) -> str:
     """Show what to check for a story. Stories from before may have no such list."""
     is_usable = STORY_PARTS["worked_when"].is_usable(worked_when)
     return _show_list(worked_when) if is_usable else ""
-
-
-def _show_not_yet(note: str | None) -> str:
-    if note is None:
-        return ""
-    return (
-        f'<p>Not yet. Your note: "{escape(note)}"</p>'
-        "<p>This card gets a new number after the next story is merged. You can still "
-        "say yes to this version.</p>"
-    )
 
 
 def _shorten(version: str) -> str:
