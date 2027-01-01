@@ -332,12 +332,14 @@ def render(status: Status, now: datetime) -> str:
     question = status.final_question
     is_asking = question is not None and question["approved_at"] is None
     # Goals and efforts are neither finished nor unfinished.
-    is_busy = any(entry["finished"] is False for entry in status.approved_work)
+    unfinished = [
+        entry["name"] for entry in status.approved_work if entry["finished"] is False
+    ]
     waiting_count = (
         len(waiting)
         + len(status.proposals)
         + len(status.examples_to_confirm)
-        + (is_asking and not is_busy)
+        + (is_asking and not unfinished)
     )
     blocked_count = len(blocked) + len(status.drift)
     sections = [
@@ -357,7 +359,7 @@ def render(status: Status, now: datetime) -> str:
         _section(
             "Waiting on you",
             "What needs your answer before it can go on.",
-            ([_show_final_question(question, is_busy)] if is_asking else [])
+            ([_show_final_question(question, unfinished)] if is_asking else [])
             + [_show_job(job) for job in waiting]
             + [_show_proposal(proposal) for proposal in status.proposals]
             + [_show_example(example) for example in status.examples_to_confirm],
@@ -689,7 +691,7 @@ def _show_version_to_use(question: dict[str, Any]) -> str:
     )
 
 
-def _show_final_question(question: dict[str, Any], is_busy: bool) -> str:
+def _show_final_question(question: dict[str, Any], unfinished: list[str]) -> str:
     """Show the card of a finished row, which can't be answered during other work."""
     stories = "".join(
         f'<li><a href="#story-{story["id"]}">{escape(story["name"])}</a>'
@@ -701,8 +703,10 @@ def _show_final_question(question: dict[str, Any], is_busy: bool) -> str:
     others = ", ".join(question["other_stories"])
     item = f"r{question['id']}"
     answer = (
-        "<p>Another story is being built. You can answer when it has finished.</p>"
-        if is_busy
+        _show_line(
+            f"This card waits for: {', '.join(unfinished)}. You can answer after that."
+        )
+        if unfinished
         else f"<p>Yes: <code>factory approve {item}</code></p>"
         f'<p>Not yet: <code>factory decline {item} "what is wrong"</code></p>'
         '<p>"Not yet" keeps your note. No story ends, and nothing leaves main.</p>'
