@@ -1,4 +1,4 @@
-"""Compares what the ledger says about each story with what git shows."""
+"""Compares what the ledger says about a project's stories with what git shows."""
 
 import re
 from typing import Any
@@ -14,7 +14,7 @@ STORY_BRANCH = re.compile(r"story-(\d+)")
 
 def compare_with_git(connection: psycopg.Connection, config: Config) -> None:
     """Flag every mismatch, and clear the flags of those that are gone."""
-    stories = ledger.list_story_states(connection)
+    stories = ledger.list_story_states(connection, config.project)
     branches = _list_story_branches(config)
     found = []
     for story in stories:
@@ -32,7 +32,7 @@ def compare_with_git(connection: psycopg.Connection, config: Config) -> None:
         for story_id in branches
         if story_id not in known
     ]
-    ledger.record_drift(connection, found)
+    ledger.record_drift(connection, found, config.project)
 
 
 def _find_mismatches(

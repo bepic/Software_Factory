@@ -213,10 +213,18 @@ def write_note(
 
 
 def claim_job(
-    connection: psycopg.Connection, claimed_by: str, job_id: int | None = None
+    connection: psycopg.Connection,
+    claimed_by: str,
+    job_id: int | None = None,
+    project: str | None = None,
 ) -> int | None:
-    """Claim this job, or else the oldest that can start. None if there is none."""
-    return _call(connection, "claim_job", claimed_by=claimed_by, job_id=job_id)
+    """Claim this job of a project, or else its oldest that can start.
+
+    None if there is none. The project can be left out if it is the only one.
+    """
+    return _call(
+        connection, "claim_job", claimed_by=claimed_by, job_id=job_id, project=project
+    )
 
 
 def read_job_context(connection: psycopg.Connection, job_id: int) -> dict[str, Any]:
@@ -373,10 +381,12 @@ def record_factory_change(
 
 
 def requeue_interrupted_jobs(
-    connection: psycopg.Connection, claimed_by: str
+    connection: psycopg.Connection, claimed_by: str, project: str | None = None
 ) -> list[int]:
-    """Put back the jobs a stopped runner left claimed. Hold its name first."""
-    return _call(connection, "requeue_interrupted_jobs", claimed_by=claimed_by)
+    """Put back a project's jobs a stopped runner left claimed. Hold its name first."""
+    return _call(
+        connection, "requeue_interrupted_jobs", claimed_by=claimed_by, project=project
+    )
 
 
 def wait_for_limit(
@@ -527,8 +537,10 @@ def mark_viewed(connection: psycopg.Connection, person_id: int) -> None:
     _call(connection, "mark_viewed", person_id=person_id)
 
 
-def list_story_states(connection: psycopg.Connection) -> list[dict[str, Any]]:
-    """List where each story is, with the newest commit recorded for it."""
+def list_story_states(
+    connection: psycopg.Connection, project: str
+) -> list[dict[str, Any]]:
+    """List where each story of a project is, with the newest commit recorded for it."""
     return read_rows(
         connection,
         "select state.*, "
@@ -538,7 +550,11 @@ def list_story_states(connection: psycopg.Connection) -> list[dict[str, Any]]:
         # A queued job has only been claimed before if it was put back.
         "state.state = 'claimed' or (state.state = 'queued' and "
         f"exists ({_list_requeuings('state.job_id')})) as in_progress "
-        "from factory.story_state state order by state.story_id",
+        "from factory.story_state state "
+        "join factory.entity story on story.id = state.story_id "
+        "join factory.entity project on project.id = story.project_id "
+        "where project.name = %s order by state.story_id",
+        [project],
     )
 
 
@@ -578,9 +594,13 @@ def list_reviews(connection: psycopg.Connection, story_id: int) -> list[dict[str
     )
 
 
-def record_drift(connection: psycopg.Connection, found: list[dict[str, Any]]) -> None:
-    """Replace the open flags with what was found now."""
-    _call(connection, "record_drift", found=Jsonb(found))
+def record_drift(
+    connection: psycopg.Connection,
+    found: list[dict[str, Any]],
+    project: str | None = None,
+) -> None:
+    """Replace the open flags of a project with what was found now."""
+    _call(connection, "record_drift", found=Jsonb(found), project=project)
 
 
 def list_examples(connection: psycopg.Connection, epic_id: int) -> list[dict[str, Any]]:

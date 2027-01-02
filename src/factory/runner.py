@@ -34,15 +34,15 @@ class RunnerNameTaken(Exception):
 
 
 def run_until_idle(connection: psycopg.Connection, config: Config) -> int:
-    """Do every queued job, up to a Claude limit, and return how many were done."""
+    """Do each queued job of the project, up to a Claude limit, and count them."""
     take_runner_name(connection, config)
     fetch_base(config)
     # Before requeueing, because an interrupted job may be ahead of the ledger.
     compare_with_git(connection, config)
-    ledger.requeue_interrupted_jobs(connection, config.runner_name)
+    ledger.requeue_interrupted_jobs(connection, config.runner_name, config.project)
     write_status_page(connection, config.status_page)
     done = 0
-    while (job_id := ledger.claim_job(connection, config.runner_name)) is not None:
+    while (job_id := _claim_job(connection, config)) is not None:
         write_status_page(connection, config.status_page)
         try:
             done += do_job(connection, config, job_id)
@@ -55,13 +55,19 @@ def run_until_idle(connection: psycopg.Connection, config: Config) -> int:
     return done
 
 
+def _claim_job(
+    connection: psycopg.Connection, config: Config, job_id: int | None = None
+) -> int | None:
+    return ledger.claim_job(connection, config.runner_name, job_id, config.project)
+
+
 def _ask_after_too_many_interruptions(
     connection: psycopg.Connection, config: Config, job_id: int
 ) -> bool:
     """Ask the owner now rather than after the wait. False if there is no need."""
     if ledger.read_interruptions(connection, job_id).count < MOST_INTERRUPTIONS:
         return False
-    ledger.claim_job(connection, config.runner_name, job_id)
+    _claim_job(connection, config, job_id)
     return do_job(connection, config, job_id)
 
 
@@ -87,7 +93,9 @@ def do_job(connection: psycopg.Connection, config: Config, job_id: int) -> bool:
             try:
                 result = _work_on(step, interruptions.may_keep_files)
             except Interrupted:
-                ledger.requeue_interrupted_jobs(connection, config.runner_name)
+                ledger.requeue_interrupted_jobs(
+                    connection, config.runner_name, config.project
+                )
                 return False
             except StoppedAtLimit as stop:
                 ledger.wait_for_limit(connection, step.run_id, str(stop), stop.limit)
