@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 
 from factory.claude_limit import describe_wait
+from factory.config import FACTORY_PROJECT
 from factory.factory_sentences import find_factory_sentence
 from factory.interruptions import describe_interruptions, describe_missing_cost
 from factory.plan_left import (
@@ -331,8 +332,13 @@ def render(status: Status, now: datetime) -> str:
     blocked = [job for job in status.stopped_jobs if job["state"] == "blocked"]
     question = status.final_question
     is_asking = question is not None and question["approved_at"] is None
-    # Goals and efforts are neither finished nor unfinished.
-    unfinished = [entry for entry in status.approved_work if entry["finished"] is False]
+    # The final yes waits only for these. Goals and efforts are neither finished nor
+    # unfinished.
+    unfinished = [
+        entry
+        for entry in status.approved_work
+        if entry["finished"] is False and entry["project"] == FACTORY_PROJECT
+    ]
     waiting_count = (
         len(waiting)
         + len(status.proposals)

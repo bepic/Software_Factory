@@ -119,6 +119,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0011_not_yet.sql",
         "0012_project.sql",
         "0013_own_project.sql",
+        "0014_planning_and_final_yes.sql",
     ]
     assert second == []
 
