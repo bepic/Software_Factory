@@ -1,7 +1,7 @@
 """New work gets its project from where it hangs, and projects don't mix.
 
-The factory can't add a second project yet. So these tests add one as the admin of the
-database, as a later story will do in its own way.
+These tests add a second project as the admin of the database. The owner's command for
+it is checked in test_add_project.py.
 """
 
 from contextlib import suppress
@@ -19,10 +19,7 @@ from factory.planning import hold_conversation
 SEVERAL_PROJECTS = (
     "The ledger has several projects. Name a parent, so that the project is clear."
 )
-NO_SECOND_PROJECT = (
-    "A second project can't be added yet. The factory works only in the project "
-    "Factory."
-)
+OTHER_COMMAND = 'Add a project with: ./factory add-project "Garden"'
 # The workstream of each project.
 WORKSTREAMS = {"Factory": "Main work", "Other": "Other work"}
 
@@ -290,12 +287,12 @@ def test_the_planner_gets_the_reason_with_its_next_turn(start):
     assert list_proposals(factory) == before
 
 
-def test_a_second_project_cannot_be_registered(factory, logins):
-    """The factory takes a second project, and builds its work in the wrong repo."""
+def test_registering_a_project_names_the_right_command(factory, logins):
+    """A project is added without the question, or the owner isn't told how."""
     before = list_entities(factory)
-    result = run_command(factory, logins, "register", "project", "Second")
+    result = run_command(factory, logins, "register", "project", "Garden")
     assert result.returncode != 0, "The project was added"
-    assert result.stderr.strip() == NO_SECOND_PROJECT
+    assert result.stderr.strip() == OTHER_COMMAND
     assert list_entities(factory) == before
 
 
@@ -310,12 +307,11 @@ def test_a_new_workstream_belongs_to_factory(factory, logins):
     assert read_project(factory, "entity", factory.person_id) is None
 
 
-def test_with_several_projects_a_workstream_is_refused(start, logins):
-    """The factory guesses the project of a new workstream."""
+def test_with_several_projects_a_workstream_belongs_to_factory(start, logins):
+    """A new workstream is refused, or lands in another project."""
     factory = start().factory
-    before = list_entities(factory)
-    result = run_command(factory, logins, "register", "workstream", "New work")
-    assert result.returncode != 0, "The workstream was added"
-    assert result.stderr.strip()
-    assert "Traceback" not in result.stderr
-    assert list_entities(factory) == before
+    result = run_command(factory, logins, "register", "workstream", "Lawn")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == 'Added workstream "Lawn"\n'
+    workstream_id = ledger.find_entity(factory.owner, "workstream", "Lawn")
+    assert read_project(factory, "entity", workstream_id) == "Factory"

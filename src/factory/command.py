@@ -21,6 +21,7 @@ from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
 from factory.own_change import record_own_change
 from factory.planning import hold_conversation
+from factory.processes import PROJECT_REPOSITORY
 from factory.project_repository import RepositoryRefused, fetch_project_repository
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
 from factory.size_answer import CHANGE_OPENING
@@ -62,9 +63,7 @@ def read_arguments() -> argparse.Namespace:
         return command
 
     add("migrate", migrate, "create or update the ledger database")
-    register = add("register", register_name, "add a person, workstream or project")
-    register.add_argument("kind", choices=["person", "workstream", "project"])
-    register.add_argument("name")
+    describe_name_commands(add)
     plan = add("plan", plan_work, "shape the next piece of work with the planner")
     plan.add_argument("workstream", help="what its cost counts towards")
     add("run", run_jobs, "do every queued job, then stop")
@@ -93,6 +92,17 @@ def read_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def describe_name_commands(add: Callable[..., argparse.ArgumentParser]) -> None:
+    """Describe the commands that add or remove something that is only a name."""
+    register = add("register", register_name, "add a person or workstream")
+    # The ledger refuses a project, in words that name the right command.
+    register.add_argument("kind", choices=["person", "workstream", "project"])
+    added = add("add-project", add_project, "add a project with its own repo")
+    removed = add("remove-project", remove_project, "take back an unused project")
+    for command in (register, added, removed):
+        command.add_argument("name")
+
+
 def migrate(_arguments: argparse.Namespace) -> None:
     applied = set_up_ledger(
         read_address("FACTORY_ADMIN_URL"),
@@ -109,6 +119,51 @@ def register_name(arguments: argparse.Namespace) -> None:
     with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
         ledger.register_entity(owner, arguments.kind, arguments.name)
     print(f'Added {arguments.kind} "{arguments.name}"')
+
+
+def add_project(arguments: argparse.Namespace) -> None:
+    name = arguments.name
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        # Tried and undone, so that the ledger's refusals come before the question.
+        with owner.transaction(force_rollback=True):
+            ledger.add_project(owner, name)
+        if not confirm_repository(name, read_new_repository(name)):
+            sys.exit("Nothing was added.")
+        ledger.add_project(owner, name)
+    print(f'Added project "{name}" and its workstream "{name}".')
+    print(f'Check its repo with: ./factory --project "{name}" run')
+    print(f'Then plan its work with: ./factory --project "{name}" plan "{name}"')
+
+
+def read_new_repository(project: str) -> str:
+    """Return the address of the repo for a new project, if it can be used."""
+    address = os.environ.get(PROJECT_REPOSITORY)
+    if not address:
+        sys.exit(
+            "The address is not set. "
+            f'Add the project with: ./factory add-project "{project}"'
+        )
+    if "@" in address:
+        # The address itself stays out of the words, because it may hold a token.
+        sys.exit(
+            "The address contains a login. Write it like https://github.com/name/repo."
+        )
+    return address
+
+
+def confirm_repository(project: str, address: str) -> bool:
+    print(f"Project: {project}\nRepo: {address}")
+    try:
+        return input("Is this the right repo? Type yes to add it: ") == "yes"
+    except EOFError:
+        return False
+
+
+def remove_project(arguments: argparse.Namespace) -> None:
+    name = arguments.name
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        ledger.remove_project(owner, name)
+    print(f'Removed "{name}". Now delete its folder in ../software-factory-projects.')
 
 
 def run_jobs(arguments: argparse.Namespace) -> None:

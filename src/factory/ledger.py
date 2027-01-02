@@ -12,6 +12,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from factory.config import FACTORY_PROJECT
 from factory.notes import clean_notes
 from factory.story_parts import remove_owner_parts
 
@@ -137,6 +138,16 @@ def connect(address: str) -> psycopg.Connection:
 
 def register_entity(connection: psycopg.Connection, kind: str, name: str) -> int:
     return _call(connection, "register_entity", kind=kind, name=name)
+
+
+def add_project(connection: psycopg.Connection, name: str) -> None:
+    """Add a project, and a workstream with the same name in it."""
+    _call(connection, "add_project", name=name)
+
+
+def remove_project(connection: psycopg.Connection, name: str) -> None:
+    """Delete a project that was never used."""
+    _call(connection, "remove_project", name=name)
 
 
 def propose(connection: psycopg.Connection, run_id: int, draft: Draft) -> int:
@@ -508,7 +519,8 @@ def read_interruptions(connection: psycopg.Connection, job_id: int) -> Interrupt
 def find_work(connection: psycopg.Connection, claimed_by: str) -> dict[str, Any] | None:
     """Return the stage and story that a runner with this name would do first.
 
-    Work of a project whose repo can't be used comes last, and isn't ready.
+    Factory comes first, then the other projects by name. Work of a project whose repo
+    can't be used comes last, and isn't ready.
     """
     rows = read_rows(
         connection,
@@ -525,8 +537,8 @@ def find_work(connection: psycopg.Connection, claimed_by: str) -> dict[str, Any]
         f"exists ({_list_requeuings('job.id')}) or not exists ("
         "select from factory.drift_flag flag "
         "where flag.story_id = job.story_id and flag.resolved_at is null))) "
-        "order by is_ready desc, job.id limit 1",
-        [claimed_by],
+        "order by is_ready desc, project.name <> %s, project.name, job.id limit 1",
+        [claimed_by, FACTORY_PROJECT],
     )
     return rows[0] if rows else None
 

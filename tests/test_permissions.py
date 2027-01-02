@@ -12,6 +12,7 @@ from factory.migrate import (
 ALLOWED = {
     "factory_owner": {
         "add_example_outcome",
+        "add_project",
         "answer_job",
         "approve_proposal",
         "approve_row",
@@ -21,6 +22,7 @@ ALLOWED = {
         "propose_as_person",
         "register_entity",
         "reject_proposal",
+        "remove_project",
     },
     "factory_runner": {
         "claim_job",
@@ -102,6 +104,12 @@ def test_the_runner_can_read_example_outcomes(owner, runner, person_id):
     assert outcomes.fetchall() == [("I can see who approved it",)]
 
 
+def test_removing_a_project_without_a_name_keeps_factory(owner):
+    """A missing name means the only project, so an unused Factory is deleted."""
+    with pytest.raises(psycopg.errors.RaiseException, match="Factory can't be removed"):
+        owner.execute("select factory.remove_project(null)")
+
+
 def test_setting_up_twice_applies_nothing_new(test_ledger):
     first = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
     second = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
@@ -122,6 +130,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0013_own_project.sql",
         "0014_planning_and_final_yes.sql",
         "0015_project_repository.sql",
+        "0016_add_project.sql",
     ]
     assert second == []
 
