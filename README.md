@@ -104,12 +104,32 @@ with the same files.
 The agents, their models and their limits are in `factory.toml`, and their
 instructions are in `agents/`.
 
-### Settings of a second project
+### Add a second project
 
-A second project has a small file of its own, `project.toml`. The setting
-`FACTORY_PROJECT_SETTINGS` holds its place. Without it, only `factory.toml` counts.
-`./factory` doesn't pass this on to the container yet. The file needs all of these
-lines, and no others are allowed:
+Each project has its own repo, and the factory works in it without touching another.
+First bring its repo to what
+[the factory needs](#what-a-projects-repo-needs). Then create a
+[fine-grained token](https://github.com/settings/personal-access-tokens/new) for that
+repo only, with the same rights as the factory's own token, and run:
+
+```sh
+./factory add-project "Garden"                # asks for the address and the token
+./factory --project "Garden" plan "Garden"    # talk to the planner about it
+./factory run                                 # every project, one after the other
+./factory --project "Garden" run              # only this one
+```
+
+Approving works as before, because the numbers on the status page count for all
+projects. `./factory run` goes on with the next project if one fails or its repo isn't
+ready.
+
+The project gets a folder in `../software-factory-projects/`. It holds two files:
+
+- `project.env` has the address and the token. Agents never see it.
+- `project.toml` says how the factory works on the project. Change it if the project
+  needs other commands, or other files that agents may change.
+
+`project.toml` starts like this. It needs all of these lines, and no others are allowed:
 
 ```toml
 project = "Garden"

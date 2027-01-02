@@ -16,7 +16,7 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, NET_ADMIN, SETGID, SETUID]
     environment:
       TZ: ${TZ:-UTC}
-      FACTORY_REPOSITORY: ${FACTORY_REPOSITORY:-https://github.com/bepic/software_factory.git}
+      FACTORY_PROJECT_REPOSITORY: ${FACTORY_REPOSITORY:-https://github.com/bepic/software_factory.git}
       FACTORY_RUNNER_URL: postgresql://runner_login:${FACTORY_RUNNER_PASSWORD:?use ./factory}@ledger:5432/factory
       FACTORY_AGENT_URL: postgresql://agent_login:${FACTORY_AGENT_PASSWORD:?use ./factory}@ledger:5432/factory
       FACTORY_TEST_ADMIN_URL: postgresql://postgres:test@test-ledger:5432/postgres
@@ -28,6 +28,28 @@ services:
     depends_on:
       ledger: { condition: service_healthy }
       test-ledger: { condition: service_healthy }
+
+  # The same for any other project. It has its own folders, so the code of one project
+  # is never in the container of another. `./factory --project "NAME"` starts it.
+  project:
+    <<: *factory
+    profiles: [commands]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, NET_ADMIN, SETGID, SETUID]
+    environment:
+      TZ: ${TZ:-UTC}
+      FACTORY_RUNNER_URL: postgresql://runner_login:${FACTORY_RUNNER_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_AGENT_URL: postgresql://agent_login:${FACTORY_AGENT_PASSWORD:?use ./factory}@ledger:5432/factory
+      FACTORY_PROJECT_SETTINGS: /project/project.toml
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      OPENCODE_AUTH_CONTENT: ${OPENCODE_AUTH_CONTENT:-}
+    # The address and the GitHub token come only from here. Never give them a default,
+    # because that would be the token of the project Factory.
+    env_file:
+      - { path: "${FACTORY_PROJECT_FOLDER:-/nowhere}/project.env", required: false }
+    configs: [{ source: project, target: /project/project.toml, mode: 0444 }]
+    volumes: ["project-work:/work", "page:/page", "project-cache:/home/agent/.cache"]
+    depends_on:
+      ledger: { condition: service_healthy }
 
   # The owner's commands. No agent ever runs in this container.
   owner:
@@ -47,7 +69,8 @@ services:
   page:
     <<: *factory
     entrypoint: [python3, -m, http.server, "8300", --directory, /page]
-    user: agent
+    # Not the agents' user, which must not read what other projects have on the page.
+    user: page
     read_only: true
     restart: unless-stopped
     ports: ["127.0.0.1:8300:8300"]
@@ -83,8 +106,14 @@ networks:
       # Without this, the machine that runs the containers has an address in it.
       com.docker.network.bridge.gateway_mode_ipv4: isolated
 
+configs:
+  # The text and not the file, so that Docker needs none of your folders.
+  project: { environment: FACTORY_PROJECT_TOML }
+
 volumes:
   ledger:
   work:
   page:
   cache:
+  project-work: { name: "${COMPOSE_PROJECT_NAME}_work_${FACTORY_PROJECT_CODE:-none}" }
+  project-cache: { name: "${COMPOSE_PROJECT_NAME}_cache_${FACTORY_PROJECT_CODE:-none}" }
