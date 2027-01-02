@@ -2,8 +2,17 @@
 
 import re
 import socket
+from datetime import datetime
 
 import pytest
+from blocked_repository import (
+    NEXT_TRY,
+    OPENING,
+    START_AGAIN,
+    list_entries,
+    read_flags,
+)
+from claude_limits import list_times_in_half_an_hour
 from project import run_command
 from project_repositories import (
     SETTING,
@@ -76,23 +85,48 @@ def queue_work(place):
 
 
 def refuse(place, *arguments, **variables):
-    """Return the words of a start that changed nothing."""
+    """Return the words of a start that changed nothing but what the page shows."""
 
     def read_all():
+        tables = read_ledger(place.admin_address)
+        del tables["drift_flag"]
+        own, others = read_flags(place)
         tasks = place.folder / "tasks.jsonl"
         return {
-            "the ledger": read_ledger(place.admin_address),
+            "the ledger": tables,
+            "flags of other projects": others,
+            "its flags": own,
             "the work folder": read_everything(place.repository),
             "the started agents": tasks.read_text() if tasks.exists() else "",
         }
 
+    arguments = arguments or ("run",)
     before = read_all()
-    result = place.command(*(arguments or ["run"]), **variables)
+    started = datetime.now().astimezone()
+    result = place.command(*arguments, **variables)
     assert result.returncode != 0, f"It was not refused: {result.stdout}"
+    words = " ".join(result.stderr.split())
     after = read_all()
+    if arguments == ("run",):
+        is_about_repo = words.startswith(OPENING)
+        assert result.returncode == (3 if is_about_repo else 1), words
+        if is_about_repo:
+            del before["its flags"]
+            check_page(place, words, started)
     for name, content in before.items():
         assert after[name] == content, f"The refused start changed {name}"
-    return " ".join(result.stderr.split())
+    return words
+
+
+def check_page(place, words, started):
+    """Check that the page shows this problem once, and says when it goes on."""
+    entries = list_entries(place)
+    assert [entry.words for entry in entries] == [words]
+    if NOT_REACHED in words or "Git said: " in words:
+        times = list_times_in_half_an_hour(started)
+        assert entries[0].last_line in [f"{NEXT_TRY}{time}." for time in times]
+    else:
+        assert entries[0].last_line == START_AGAIN
 
 
 def word(problem, project="Garden"):
