@@ -846,12 +846,19 @@ def _show_group(title: str, content: str, label: str = "") -> str:
 
 def _show_label(label: str) -> str:
     """Say what kind of thing the name or state after it belongs to."""
-    return f'<span class="label">{label}</span> ' if label else ""
+    return f'<span class="label">{escape(label)}</span> ' if label else ""
+
+
+def _add_project(words: str, entry: dict[str, Any]) -> str:
+    """Name the entry's project after these words, if there are several projects."""
+    project = entry["project_to_name"]
+    return f"{words} in {project}" if project else words
 
 
 def _show_goal(goal: dict[str, Any], efforts: Rows, stories: Rows) -> str:
     missing = "" if efforts else '<p class="soft">No efforts yet</p>'
-    card = _show_group(goal["name"], _show_text(goal["body"]) + missing, "Goal")
+    content = _show_text(goal["body"]) + missing
+    card = _show_group(goal["name"], content, _add_project("Goal", goal))
     return card + _show_efforts(efforts, stories)
 
 
@@ -869,7 +876,8 @@ def _show_efforts(efforts: Rows, stories: Rows) -> str:
 def _show_effort(effort: dict[str, Any], stories: Rows) -> str:
     missing = '<div class="soft">No stories yet</div>'
     return (
-        f'<div class="item effort"><h4>{_show_label("Effort")}'
+        '<div class="item effort">'
+        f"<h4>{_show_label(_add_project('Effort', effort))}"
         f"{escape(effort['name'])}</h4>{_show_text(effort['body'])}"
         f"{_count_stories(stories) if stories else missing}"
         f"{_show_stories(stories)}"
@@ -950,7 +958,7 @@ def _show_row(story: dict[str, Any]) -> str:
     """Show a story on the map, as a link to its entry."""
     is_urgent = story["state"] in ("waiting_on_owner", "blocked")
     content = (
-        f'<div class="soft">{_show_label("Story")}'
+        f'<div class="soft">{_show_label(_add_project("Story", story))}'
         f'<span class="{"urgent" if is_urgent else ""}">{_describe_state(story)}</span>'
         f"</div><div><b>{escape(_find_outcome(story['body']))}</b></div>"
         f'<div class="soft">{escape(story["name"])}</div>'
@@ -1028,8 +1036,9 @@ def _show_proposal(proposal: dict[str, Any]) -> str:
     reason = f"<p>{escape(proposal['reason'])}</p>"
     # A story that explains itself opens with what the owner gets.
     is_explained = _explains_itself(proposal["body"])
+    kind = _add_project(proposal["kind"], proposal)
     return _item(
-        f"{'Change' if replaced else 'New'} {proposal['kind']}: {proposal['name']}",
+        f"{'Change' if replaced else 'New'} {kind}: {proposal['name']}",
         f"from {proposal['author']}, {show_time(proposal['proposed_at'])}",
         (body + reason if is_explained else reason + body)
         + (f"<p>It replaces:</p>{_show_body(replaced)}" if replaced else "")
@@ -1097,7 +1106,8 @@ def _show_drift(flag: dict[str, Any]) -> str:
     detail = f"<p>{escape(flag['detail'])}</p>"
     # A branch that belongs to no story has no path.
     if not flag["name"]:
-        return _item("Git", note, detail)
+        project = flag["project_to_name"]
+        return _item("Git", f"{note}, in {project}" if project else note, detail)
     question = detail + _show_other_mismatches(flag)
     return _show_entry(flag, note, ORDER_WHEN_STOPPED, question=question)
 
@@ -1360,10 +1370,11 @@ def _show_entry(
         "steps": _show_part("Steps", _show_path(entry)),
         "pull_request": _show_part("Pull request", pull_request),
     }
+    label = _add_project("Story", entry)
     # Only one entry of a story opens from the map.
     if "approved" not in entry:
         shown = "".join(parts.get(name, "") for name in order)
-        return _item(entry["name"], note, shown, "Story")
+        return _item(entry["name"], note, shown, label)
     story = entry["approved"]
     parts |= _show_breakdown(story["body"])
     change = _show_change(story["body"])
@@ -1376,7 +1387,7 @@ def _show_entry(
     )
     # The id never changes, so a reload shows the same story after it moved on.
     item_id = f"story-{entry['story_id']}"
-    return _item(entry["name"], note, content, "Story", item_id)
+    return _item(entry["name"], note, content, label, item_id)
 
 
 def _show_part(title: str, content: str) -> str:
