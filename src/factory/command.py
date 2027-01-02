@@ -93,13 +93,14 @@ def read_arguments() -> argparse.Namespace:
 
 
 def describe_name_commands(add: Callable[..., argparse.ArgumentParser]) -> None:
-    """Describe the commands that add or remove something that is only a name."""
+    """Describe the commands that need only the name of something."""
     register = add("register", register_name, "add a person or workstream")
     # The ledger refuses a project, in words that name the right command.
     register.add_argument("kind", choices=["person", "workstream", "project"])
     added = add("add-project", add_project, "add a project with its own repo")
     removed = add("remove-project", remove_project, "take back an unused project")
-    for command in (register, added, removed):
+    forgotten = add("forget-repo", forget_repository, "let a project use another repo")
+    for command in (register, added, removed, forgotten):
         command.add_argument("name")
 
 
@@ -164,6 +165,16 @@ def remove_project(arguments: argparse.Namespace) -> None:
     with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
         ledger.remove_project(owner, name)
     print(f'Removed "{name}". Now delete its folder in ../software-factory-projects.')
+
+
+def forget_repository(arguments: argparse.Namespace) -> None:
+    name = arguments.name
+    with ledger.connect(read_address("FACTORY_OWNER_URL")) as owner:
+        ledger.forget_repository(owner, name)
+    print(
+        f'Forgot the repo of "{name}". '
+        "The next start remembers the repo at its address."
+    )
 
 
 def run_jobs(arguments: argparse.Namespace) -> None:

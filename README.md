@@ -68,6 +68,7 @@ what it could reach.
 ./factory decline j7 "Too slow"
 ./factory change j7 "Shorter names"  # only for a question about size
 ./factory status                 # mark everything on the page as seen
+./factory forget-repo "Garden"   # let a project use another repo
 ```
 
 A change keeps a large story as one, and the lead makes it before the review. A

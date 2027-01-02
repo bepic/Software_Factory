@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import tempfile
 import time
 from contextlib import suppress
@@ -32,7 +33,8 @@ HAS_LOGIN = (
 )
 OTHER_REPO = (
     "This is another repo than before, or its history was rewritten. Correct the "
-    "address. A project can't move to another repo yet."
+    "address. If you want the new one, forget the old one with: "
+    'factory forget-repo "{project}"'
 )
 # What git prints, and what it means for the owner.
 KNOWN_PROBLEMS = {
@@ -70,11 +72,15 @@ def fetch_project_repository(
     """Bring the newest main to the work folder, or refuse the repo with the reasons.
 
     A run under way only stores it in git, because a planner may be reading the files.
-    False if the project Factory has no address, so that its code comes as before.
+    False if the project Factory has no address, so that its code comes as before. Once
+    its repo is forgotten, it needs one, or it would go on in the forgotten repo.
     """
     address = os.environ.get(PROJECT_REPOSITORY)
     if not address:
-        if config.project == FACTORY_PROJECT:
+        if (
+            config.project == FACTORY_PROJECT
+            and not ledger.has_only_forgotten_repositories(connection, config.project)
+        ):
             return False
         raise RepositoryRefused(config.project, [NOT_SET])
     # Git would store the login where agents can read it.
@@ -92,6 +98,9 @@ def fetch_project_repository(
             first_commit = _recognize(connection, config, download)
             if reasons := find_problems(download, MAIN):
                 raise RepositoryRefused(config.project, reasons)
+            if ledger.has_only_forgotten_repositories(connection, config.project):
+                # Git there still has the branches and commits of the old repo.
+                _remove_work_folder(config.repository)
             # Undone with the turn if the code then doesn't reach the work folder.
             ledger.remember_repository(connection, config.project, first_commit)
             _store_main(config.repository, download, address)
@@ -127,7 +136,8 @@ def _recognize(connection: psycopg.Connection, config: Config, download: Path) -
             )
             raise RepositoryRefused(config.project, [reason])
     if own:
-        raise RepositoryRefused(config.project, [OTHER_REPO])
+        reason = OTHER_REPO.format(project=config.project)
+        raise RepositoryRefused(config.project, [reason])
     return _find_first_commit(download)
 
 
@@ -136,6 +146,12 @@ def _find_first_commit(download: Path) -> str:
     starts = run_git(download, "rev-list", "--max-parents=0", "--timestamp", MAIN)
     times = [start.split() for start in starts.splitlines()]
     return min((int(time), commit) for time, commit in times)[1]
+
+
+def _remove_work_folder(repository: Path) -> None:
+    # It is already gone if an earlier start was stopped right after this.
+    if repository.exists():
+        shutil.rmtree(repository)
 
 
 def _store_main(repository: Path, download: Path, address: str) -> None:

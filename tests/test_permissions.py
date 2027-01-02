@@ -17,6 +17,7 @@ ALLOWED = {
         "approve_proposal",
         "approve_row",
         "decide",
+        "forget_repository",
         "job_context",
         "mark_viewed",
         "propose_as_person",
@@ -131,6 +132,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0014_planning_and_final_yes.sql",
         "0015_project_repository.sql",
         "0016_add_project.sql",
+        "0017_forget_repository.sql",
     ]
     assert second == []
 
