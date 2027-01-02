@@ -108,7 +108,9 @@ def register_name(arguments: argparse.Namespace) -> None:
 def run_jobs(arguments: argparse.Namespace) -> None:
     config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as connection:
-        # First, because a start that is refused runs no story with the change.
+        # A mistyped project must stop the start before it changes anything.
+        ledger.find_entity(connection, "project", config.project)
+        # Before the change, because a start that is refused runs no story with it.
         take_runner_name(connection, config)
         record_own_change(connection, config, arguments.config.resolve().parent)
         done = run_until_idle(connection, config)

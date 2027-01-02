@@ -1,12 +1,14 @@
 """Reads the runner's settings and refuses any it doesn't know."""
 
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import MISSING, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 AGENT_NAMES = ("planner", "architect", "test_writer", "lead", "reviewer", "examiner")
+# The project whose repo holds the factory itself.
+FACTORY_PROJECT = "Factory"
 
 
 class InvalidConfig(Exception):
@@ -71,6 +73,8 @@ class Config:
     uncounted_files: list[str]
     commands: CommandSettings
     agents: dict[str, AgentSettings]
+    # The one project in the ledger that a start works for.
+    project: str = FACTORY_PROJECT
 
 
 def load_config(path: Path) -> Config:
@@ -107,9 +111,10 @@ def _build[Settings](
 ) -> Settings:
     if not isinstance(values, dict):
         raise InvalidConfig(f"{place} is missing")
-    expected = {field for field in settings_type.__dataclass_fields__}
-    if unknown := values.keys() - expected:
+    fields = settings_type.__dataclass_fields__
+    if unknown := values.keys() - fields.keys():
         raise InvalidConfig(f"{place} has unknown settings: {sorted(unknown)}")
-    if missing := expected - values.keys():
+    required = {name for name, field in fields.items() if field.default is MISSING}
+    if missing := required - values.keys():
         raise InvalidConfig(f"{place} is missing settings: {sorted(missing)}")
     return settings_type(**values)

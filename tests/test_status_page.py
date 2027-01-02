@@ -113,7 +113,7 @@ def test_the_steps_on_the_page_are_the_stages_the_runner_uses():
 @pytest.mark.usefixtures("story_id")
 def test_a_waiting_story_that_does_not_match_git_still_waits_on_the_owner(factory):
     factory.run()
-    [story] = ledger.list_story_states(factory.runner)
+    [story] = ledger.list_story_states(factory.runner, "Factory")
     mismatch = {"story_id": story["story_id"], "detail": "The branch has moved"}
     ledger.record_drift(factory.runner, [mismatch])
 

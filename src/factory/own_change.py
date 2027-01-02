@@ -10,7 +10,7 @@ from typing import Any
 import psycopg
 
 from factory import ledger
-from factory.config import Config
+from factory.config import FACTORY_PROJECT, Config
 from factory.workspace import run_git
 
 OWN_FILES = ("factory.toml", "pyproject.toml", "uv.lock", "agents", "src")
@@ -40,11 +40,13 @@ def record_own_change(
     changes = ledger.list_factory_changes(connection)
     if changes and changes[0]["fingerprint"] == fingerprint:
         return
+    commit, name = None, None
     try:
-        commit, name = _find_origin(config, files, changes)
+        # The repo of another project doesn't hold the factory's own changes.
+        if config.project == FACTORY_PROJECT:
+            commit, name = _find_origin(config, files, changes)
     except Exception as problem:  # A name is never worth stopping the factory for.
         print(f"Found no name for the factory's change: {problem}", file=sys.stderr)
-        commit, name = None, None
     ledger.record_factory_change(connection, fingerprint, commit, name)
 
 
