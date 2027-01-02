@@ -12,6 +12,7 @@ from factory.migrate import (
 ALLOWED = {
     "factory_owner": {
         "add_example_outcome",
+        "add_project",
         "answer_job",
         "approve_proposal",
         "approve_row",
@@ -21,6 +22,7 @@ ALLOWED = {
         "propose_as_person",
         "register_entity",
         "reject_proposal",
+        "remove_project",
     },
     "factory_runner": {
         "claim_job",
@@ -122,6 +124,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0013_own_project.sql",
         "0014_planning_and_final_yes.sql",
         "0015_project_repository.sql",
+        "0016_add_project.sql",
     ]
     assert second == []
 
