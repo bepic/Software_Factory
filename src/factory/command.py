@@ -19,6 +19,7 @@ from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
 from factory.own_change import record_own_change
 from factory.planning import hold_conversation
+from factory.project_repository import fetch_project_repository
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
 from factory.size_answer import CHANGE_OPENING
 from factory.status_page import show_time, write_status_page
@@ -112,8 +113,10 @@ def run_jobs(arguments: argparse.Namespace) -> None:
         ledger.find_entity(connection, "project", config.project)
         # Before the change, because a start that is refused runs no story with it.
         take_runner_name(connection, config)
+        is_fetched = fetch_project_repository(connection, config)
+        # After the fetch, because the name of the change is looked up in that code.
         record_own_change(connection, config, arguments.config.resolve().parent)
-        done = run_until_idle(connection, config)
+        done = run_until_idle(connection, config, is_fetched)
     print(f"Jobs done: {done}")
 
 
@@ -139,6 +142,8 @@ def plan_work(arguments: argparse.Namespace) -> None:
         ledger.connect(read_address("FACTORY_AGENT_URL")) as agent,
     ):
         refuse_other_project(runner, config, "workstream", arguments.workstream)
+        # Without an address, container/start.sh has already fetched the code.
+        fetch_project_repository(runner, config)
         hold_conversation(runner, agent, config, arguments.workstream, ask_owner, print)
         write_status_page(runner, config.status_page)
 
@@ -221,7 +226,8 @@ def check_epic(arguments: argparse.Namespace) -> None:
         # Before the fetch, because that would already be in the wrong repo.
         refuse_other_project(runner, config, "epic", arguments.epic)
         take_runner_name(runner, config)
-        fetch_base(config)
+        if not fetch_project_repository(runner, config):
+            fetch_base(config)
         check_examples(runner, config, arguments.epic, print)
         write_status_page(runner, config.status_page)
 

@@ -380,6 +380,21 @@ def record_factory_change(
     )
 
 
+def list_first_commits(connection: psycopg.Connection) -> dict[str, str]:
+    """Return the first commit of each project's repo, as far as it is remembered."""
+    rows = connection.execute(
+        "select project.name, first_commit from factory.project_repository known "
+        "join factory.entity project on project.id = known.project_id"
+    ).fetchall()
+    return dict(rows)
+
+
+def remember_repository(
+    connection: psycopg.Connection, project: str, first_commit: str
+) -> None:
+    _call(connection, "remember_repository", project=project, first_commit=first_commit)
+
+
 def requeue_interrupted_jobs(
     connection: psycopg.Connection, claimed_by: str, project: str | None = None
 ) -> list[int]:

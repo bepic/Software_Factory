@@ -39,6 +39,8 @@ LEDGER_SECRETS = (
 GITHUB_SECRETS = ("GH_TOKEN", "GITHUB_TOKEN")
 # An agent gets the one its own tool needs. The project's commands get none.
 AGENT_SIGN_INS = ("CLAUDE_CODE_OAUTH_TOKEN", "OPENCODE_AUTH_CONTENT")
+# The address of the project's repo. The factory's own tests would try to use it.
+PROJECT_REPOSITORY = "FACTORY_PROJECT_REPOSITORY"
 
 VERDICTS = ("passed", "failed", "ask_owner")
 
@@ -111,7 +113,9 @@ def environment_without(*names: str) -> dict[str, str]:
 def environment_for_agents(user: str, sign_in: str = "") -> dict[str, str]:
     """The environment for an agent, or for code that an agent may have written."""
     unused = [name for name in AGENT_SIGN_INS if name != sign_in]
-    environment = environment_without(*LEDGER_SECRETS, *GITHUB_SECRETS, *unused)
+    environment = environment_without(
+        *LEDGER_SECRETS, *GITHUB_SECRETS, *unused, PROJECT_REPOSITORY
+    )
     if user:
         environment |= {"HOME": pwd.getpwnam(user).pw_dir, "USER": user}
     return environment

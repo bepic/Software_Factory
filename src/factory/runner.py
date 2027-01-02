@@ -33,10 +33,14 @@ class RunnerNameTaken(Exception):
     """Another runner with this name is at work."""
 
 
-def run_until_idle(connection: psycopg.Connection, config: Config) -> int:
+def run_until_idle(
+    connection: psycopg.Connection, config: Config, is_fetched: bool = False
+) -> int:
     """Do each queued job of the project, up to a Claude limit, and count them."""
     take_runner_name(connection, config)
-    fetch_base(config)
+    # Another fetch could bring code that nobody has checked.
+    if not is_fetched:
+        fetch_base(config)
     # Before requeueing, because an interrupted job may be ahead of the ledger.
     compare_with_git(connection, config)
     ledger.requeue_interrupted_jobs(connection, config.runner_name, config.project)
