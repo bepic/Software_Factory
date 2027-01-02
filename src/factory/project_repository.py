@@ -64,9 +64,12 @@ class RepositoryRefused(CannotContinue):
         super().__init__("\n".join(self.problems))
 
 
-def fetch_project_repository(connection: psycopg.Connection, config: Config) -> bool:
+def fetch_project_repository(
+    connection: psycopg.Connection, config: Config, into_work_folder: bool = True
+) -> bool:
     """Bring the newest main to the work folder, or refuse the repo with the reasons.
 
+    A run under way only stores it in git, because a planner may be reading the files.
     False if the project Factory has no address, so that its code comes as before.
     """
     address = os.environ.get(PROJECT_REPOSITORY)
@@ -78,17 +81,22 @@ def fetch_project_repository(connection: psycopg.Connection, config: Config) -> 
     if "@" in address:
         raise RepositoryRefused(config.project, [HAS_LOGIN])
     try:
-        # Only the runner can read a folder that is made like this.
-        with tempfile.TemporaryDirectory() as folder:
+        with (
+            # Only the runner can read a folder that is made like this.
+            tempfile.TemporaryDirectory() as folder,
+            # Before the download, or an older main could replace a newer one.
+            ledger.take_fetch_turn(connection, config.project),
+        ):
             download = Path(folder)
             _download(address, download)
             first_commit = _recognize(connection, config, download)
             if reasons := find_problems(download, MAIN):
                 raise RepositoryRefused(config.project, reasons)
-            # A repo is remembered only if its code also reached the work folder.
-            with connection.transaction():
-                ledger.remember_repository(connection, config.project, first_commit)
-                _update_work_folder(config.repository, download, address)
+            # Undone with the turn if the code then doesn't reach the work folder.
+            ledger.remember_repository(connection, config.project, first_commit)
+            _store_main(config.repository, download, address)
+            if into_work_folder:
+                _update_work_folder(config.repository)
     except GitFailed as problem:
         reason = _explain(problem.said, address)
         raise RepositoryRefused(config.project, [reason]) from problem
@@ -130,8 +138,8 @@ def _find_first_commit(download: Path) -> str:
     return min((int(time), commit) for time, commit in times)[1]
 
 
-def _update_work_folder(repository: Path, download: Path, address: str) -> None:
-    """Make the work folder hold exactly the downloaded main. Other branches stay."""
+def _store_main(repository: Path, download: Path, address: str) -> None:
+    """Add the downloaded main to git in the work folder, and change no file there."""
     repository.mkdir(parents=True, exist_ok=True)
     _remove_old_locks(repository)
     # Changes nothing in a folder that already is a repo.
@@ -145,6 +153,10 @@ def _update_work_folder(repository: Path, download: Path, address: str) -> None:
         repository,
         *("fetch", "--quiet", "--no-tags", str(download), f"+{MAIN}:{FETCHED_MAIN}"),
     )
+
+
+def _update_work_folder(repository: Path) -> None:
+    """Make the work folder hold exactly the stored main. Other branches stay."""
     # The branch main here is set to the new one, whatever it was before.
     run_git(
         repository,

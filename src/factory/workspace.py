@@ -119,15 +119,11 @@ class Workspace:
 
     def bring_back(self, stored: str) -> list[str]:
         """Add the changes of a stored commit to a workspace, and list them."""
-        changes = self._git(
-            *("diff", "--name-status", "--no-renames", "-z", "HEAD", stored)
-        ).split("\0")
+        head = self._git("rev-parse", "HEAD").strip()
+        files = list_changed_files(self.repository, head, stored)
         self._git("read-tree", "--reset", "-u", stored)
         self._hand_over()
-        return [
-            f"{path} (deleted)" if status == "D" else path
-            for status, path in zip(changes[::2], changes[1::2], strict=False)
-        ]
+        return files
 
     def forget_unfinished(self) -> None:
         run_git(self.repository, "update-ref", "-d", self._unfinished)
@@ -289,6 +285,17 @@ def run_git(
 
 def find_commit(repository: Path, ref: str) -> str:
     return run_git(repository, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+
+
+def list_changed_files(repository: Path, old: str, new: str) -> list[str]:
+    """List the files that differ between two commits, and mark the deleted ones."""
+    changes = run_git(
+        repository, "diff", "--name-status", "--no-renames", "-z", old, new
+    ).split("\0")
+    return [
+        f"{path} (deleted)" if status == "D" else path
+        for status, path in zip(changes[::2], changes[1::2], strict=False)
+    ]
 
 
 def find_unchanged_branch(repository: Path, commit: str) -> str | None:

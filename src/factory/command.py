@@ -6,6 +6,7 @@ import signal
 import sys
 import webbrowser
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import psycopg
@@ -119,14 +120,14 @@ def run_jobs(arguments: argparse.Namespace) -> None:
         take_runner_name(connection, config)
         try:
             is_fetched = fetch_project_repository(connection, config)
+            # After the fetch, because the name of the change is looked up in that code.
+            record_own_change(connection, config, arguments.config.resolve().parent)
+            done = run_until_idle(connection, config, is_fetched)
         except RepositoryRefused as refusal:
             print(refusal, file=sys.stderr)
             flag_unusable_repository(connection, config.project, refusal.problems)
             write_status_page(connection, config.status_page)
             sys.exit(REPOSITORY_REFUSED)
-        # After the fetch, because the name of the change is looked up in that code.
-        record_own_change(connection, config, arguments.config.resolve().parent)
-        done = run_until_idle(connection, config, is_fetched)
     print(f"Jobs done: {done}")
 
 
@@ -158,8 +159,11 @@ def plan_work(arguments: argparse.Namespace) -> None:
     ):
         refuse_other_project(runner, config, "workstream", arguments.workstream)
         # Without an address, container/start.sh has already fetched the code.
-        fetch_project_repository(runner, config)
-        hold_conversation(runner, agent, config, arguments.workstream, ask_owner, print)
+        fetch = partial(fetch_project_repository, runner, config)
+        fetch()
+        hold_conversation(
+            runner, agent, config, arguments.workstream, ask_owner, print, fetch
+        )
         write_status_page(runner, config.status_page)
 
 

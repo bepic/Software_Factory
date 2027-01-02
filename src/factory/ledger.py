@@ -1,6 +1,7 @@
 """The ledger's operations. The rules live in the database functions they call."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -359,6 +360,15 @@ def hold_runner_name(connection: psycopg.Connection, name: str) -> bool:
     """Reserve a runner name until this connection closes. False if it is taken."""
     query = "select pg_try_advisory_lock(hashtext('factory runner'), hashtext(%s))"
     return connection.execute(query, [name]).fetchone()[0]
+
+
+@contextmanager
+def take_fetch_turn(connection: psycopg.Connection, project: str) -> Iterator[None]:
+    """Wait until no other command fetches for this project, and make others wait."""
+    query = "select pg_advisory_xact_lock(hashtext('factory fetch'), hashtext(%s))"
+    with connection.transaction():
+        connection.execute(query, [project])
+        yield
 
 
 def is_runner_on(connection: psycopg.Connection) -> bool:
