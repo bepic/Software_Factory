@@ -104,6 +104,12 @@ def test_the_runner_can_read_example_outcomes(owner, runner, person_id):
     assert outcomes.fetchall() == [("I can see who approved it",)]
 
 
+def test_removing_a_project_without_a_name_keeps_factory(owner):
+    """A missing name means the only project, so an unused Factory is deleted."""
+    with pytest.raises(psycopg.errors.RaiseException, match="Factory can't be removed"):
+        owner.execute("select factory.remove_project(null)")
+
+
 def test_setting_up_twice_applies_nothing_new(test_ledger):
     first = set_up_ledger(test_ledger.admin_address, test_ledger.logins)
     second = set_up_ledger(test_ledger.admin_address, test_ledger.logins)

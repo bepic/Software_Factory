@@ -33,7 +33,7 @@ begin
                    where project_id = find_project('Factory')) then
         raise exception 'The factory doesn''t remember its own repo yet. Run ./factory run once, then add the project.';
     end if;
-    if p_name = '' or p_name ~ '^\.|[/\n\r]' then
+    if coalesce(p_name, '') = '' or p_name ~ '^\.|[/\n\r]' then
         raise exception 'A project''s name can''t contain / or a line break, or start with a dot, because a folder gets this name. Choose another name.';
     end if;
     if exists (select from entity where kind = 'project' and name = p_name) then
@@ -54,7 +54,8 @@ language plpgsql security definer set search_path = factory, pg_temp as $$
 declare
     v_project_id bigint := find_project(p_name);
 begin
-    if p_name = 'Factory' then
+    -- By id, because a call without a name can also mean Factory.
+    if v_project_id = find_project('Factory') then
         raise exception 'The project Factory can''t be removed.';
     end if;
     -- Nothing new can point to the project between the check and the end.
