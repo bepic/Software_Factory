@@ -13,7 +13,7 @@ import psycopg
 from factory import ledger
 from factory.checks import fetch_base
 from factory.claude_limit import describe_wait
-from factory.config import InvalidConfig, load_config
+from factory.config import Config, InvalidConfig, load_config
 from factory.examples import check_examples
 from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
@@ -138,6 +138,7 @@ def plan_work(arguments: argparse.Namespace) -> None:
         ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner,
         ledger.connect(read_address("FACTORY_AGENT_URL")) as agent,
     ):
+        refuse_other_project(runner, config, "workstream", arguments.workstream)
         hold_conversation(runner, agent, config, arguments.workstream, ask_owner, print)
         write_status_page(runner, config.status_page)
 
@@ -217,10 +218,26 @@ def show_example(arguments: argparse.Namespace) -> None:
 def check_epic(arguments: argparse.Namespace) -> None:
     config = load_config(arguments.config)
     with ledger.connect(read_address("FACTORY_RUNNER_URL")) as runner:
+        # Before the fetch, because that would already be in the wrong repo.
+        refuse_other_project(runner, config, "epic", arguments.epic)
         take_runner_name(runner, config)
         fetch_base(config)
         check_examples(runner, config, arguments.epic, print)
         write_status_page(runner, config.status_page)
+
+
+def refuse_other_project(
+    connection: psycopg.Connection, config: Config, kind: str, name: str
+) -> None:
+    """Stop if this work isn't in the project, because an agent would read its repo."""
+    project = ledger.find_project_of(connection, kind, name)
+    if project != config.project:
+        # The owner knows an epic as an effort.
+        shown_kind = "effort" if kind == "epic" else kind
+        raise CannotContinue(
+            f'The {shown_kind} "{name}" belongs to the project "{project}", '
+            f'but this start is for "{config.project}".'
+        )
 
 
 def ask_owner() -> str | None:

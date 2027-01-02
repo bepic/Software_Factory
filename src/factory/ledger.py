@@ -501,22 +501,39 @@ def find_current_version(connection: psycopg.Connection, entity_id: int) -> int:
     return row[0]
 
 
-def list_approved(connection: psycopg.Connection) -> list[dict[str, Any]]:
-    """List what is approved now, oldest first, without earlier versions."""
+def find_project_of(connection: psycopg.Connection, kind: str, name: str) -> str:
+    """Return the name of the project that this piece of work belongs to."""
+    [row] = read_rows(
+        connection,
+        "select project.name from factory.entity work "
+        "join factory.entity project on project.id = work.project_id "
+        "where work.id = %s",
+        [find_entity(connection, kind, name)],
+    )
+    return row["name"]
+
+
+def list_approved(connection: psycopg.Connection, project: str) -> list[dict[str, Any]]:
+    """List what is approved now in a project, oldest first, without old versions."""
     return read_rows(
         connection,
         "select distinct on (entity.id) entity.kind, entity.name, version.body "
         "from factory.entity "
         "join factory.entity_version version on version.entity_id = entity.id "
-        "order by entity.id, version.number desc",
+        "join factory.entity project on project.id = entity.project_id "
+        "where project.name = %s order by entity.id, version.number desc",
+        [project],
     )
 
 
-def list_unfinished_stories(connection: psycopg.Connection) -> list[str]:
+def list_unfinished_stories(connection: psycopg.Connection, project: str) -> list[str]:
     rows = connection.execute(
         "select distinct story.name from factory.job "
         "join factory.entity story on story.id = job.story_id "
-        "where job.state not in ('passed', 'failed') order by story.name"
+        "join factory.entity project on project.id = story.project_id "
+        "where job.state not in ('passed', 'failed') and project.name = %s "
+        "order by story.name",
+        [project],
     ).fetchall()
     return [name for (name,) in rows]
 

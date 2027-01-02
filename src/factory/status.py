@@ -6,6 +6,7 @@ from typing import Any
 
 import psycopg
 
+from factory.config import FACTORY_PROJECT
 from factory.ledger import (
     RUN_WAS_INTERRUPTED,
     count_interruptions,
@@ -128,7 +129,7 @@ WAITED_FOR_CLAUDE = """exists (
 # when it is first approved, so the order of the ids is the order of approval.
 # A queued story is blocked while it has a flag, as in DRIFT.
 APPROVED_WORK = f"""
-select entity.id, entity.kind, entity.name, version.body,
+select entity.id, entity.kind, entity.name, version.body, project.name as project,
     parent.to_entity_id as parent_id, story.stage, story.finished, story.merged,
     entity.id in (select story_id from factory.awaiting_final_yes) as awaits_final_yes,
     case when story.state = 'queued' and exists (
@@ -137,6 +138,7 @@ select entity.id, entity.kind, entity.name, version.body,
     ) then 'blocked' else story.state end as state,
     cost.subscription_usd, cost.charged_usd, cost.runs_without_cost
 from factory.entity
+join factory.entity project on project.id = entity.project_id
 join lateral (select id, body from factory.entity_version
               where entity_id = entity.id
               order by number desc limit 1) version on true
@@ -165,8 +167,9 @@ where example.test is not null and example.confirmed_by_id is null
 order by example.id
 """
 
-# The other stories are those outside the row that were merged since its approval.
-FINAL_QUESTION = """
+# The other stories are those of Factory outside the row that were merged since its
+# approval.
+FINAL_QUESTION = f"""
 select question.*, question.version = newest_merge.version as is_newest_merge, (
     select jsonb_agg(jsonb_build_object('id', state.story_id, 'name', state.name,
         'merged', state.merged, 'worked_when', (
@@ -178,7 +181,9 @@ select question.*, question.version = newest_merge.version as is_newest_merge, (
     select story.name from factory.verdict
     join factory.job on job.id = verdict.job_id
     join factory.entity story on story.id = job.story_id
-    where verdict.evidence ? 'main_version' and verdict.recorded_at > (
+    join factory.entity project on project.id = story.project_id
+    where project.name = '{FACTORY_PROJECT}'
+    and verdict.evidence ? 'main_version' and verdict.recorded_at > (
         select min(approved_at) from factory.entity_version
         join factory.row_place place on place.story_id = entity_id
         where place.row_number = question.row_number

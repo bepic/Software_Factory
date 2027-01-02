@@ -35,24 +35,16 @@ def hold_conversation(
     show: Callable[[str], None],
 ) -> None:
     """Pass messages between the owner and the planner until the owner stops."""
-    settings = config.agents["planner"]
-    run_id = ledger.start_run(
-        runner,
-        agent_id=ledger.find_entity(runner, "agent", "planner"),
-        subject_id=ledger.find_entity(runner, "workstream", workstream),
-        stage="planning",
-        tool=settings.tool,
-        model=settings.model,
-        billing=settings.billing,
-    )
+    project = ledger.find_project_of(runner, "workstream", workstream)
+    run_id = _start_run(runner, config, workstream)
     process_file = config.worktrees / f"planning-{run_id}.json"
     process_file.parent.mkdir(parents=True, exist_ok=True)
     command = describe_command(config, "planner", config.repository, process_file)
     task: dict[str, Any] = {
         "session": None,
         "workstream": workstream,
-        "approved": ledger.list_approved(agent),
-        "unfinished_stories": ledger.list_unfinished_stories(agent),
+        "approved": ledger.list_approved(agent, project),
+        "unfinished_stories": ledger.list_unfinished_stories(agent, project),
     }
     is_waiting = True
     try:
@@ -61,7 +53,9 @@ def hold_conversation(
             task["message"] = message
             plan = run_agent(command, task, parse_plan, listen(runner, run_id))
             show(plan.say)
-            results = [_submit(agent, run_id, value) for value in plan.proposals]
+            results = [
+                _submit(agent, run_id, project, value) for value in plan.proposals
+            ]
             for result in results:
                 show(result)
             # The session remembers the rest, so later turns stay short.
@@ -79,6 +73,19 @@ def hold_conversation(
         raise
     else:
         ledger.finish_run(runner, run_id, "succeeded")
+
+
+def _start_run(runner: psycopg.Connection, config: Config, workstream: str) -> int:
+    settings = config.agents["planner"]
+    return ledger.start_run(
+        runner,
+        agent_id=ledger.find_entity(runner, "agent", "planner"),
+        subject_id=ledger.find_entity(runner, "workstream", workstream),
+        stage="planning",
+        tool=settings.tool,
+        model=settings.model,
+        billing=settings.billing,
+    )
 
 
 def _record_stop(
@@ -119,10 +126,12 @@ def _is_entity(value: Any) -> bool:
     return isinstance(value, dict) and value.keys() == {"kind", "name"}
 
 
-def _submit(agent: psycopg.Connection, run_id: int, value: dict[str, Any]) -> str:
+def _submit(
+    agent: psycopg.Connection, run_id: int, project: str, value: dict[str, Any]
+) -> str:
     """Store one proposal, or say what is wrong with it so the planner can fix it."""
     title = f'{value["kind"]} "{value["name"]}"'
-    unfinished = ledger.list_unfinished_stories(agent)
+    unfinished = ledger.list_unfinished_stories(agent, project)
     if value["kind"] == "story" and unfinished:
         return f"Refused {title}: {', '.join(unfinished)} must be finished first."
     problems = find_unusable_parts(value["body"]) if value["kind"] == "story" else []
