@@ -230,6 +230,8 @@ def refuse_other_project(
     connection: psycopg.Connection, config: Config, kind: str, name: str
 ) -> None:
     """Stop if this work isn't in the project, because an agent would read its repo."""
+    # A mistyped project is refused in the same words as by a run.
+    ledger.find_entity(connection, "project", config.project)
     project = ledger.find_project_of(connection, kind, name)
     if project != config.project:
         # The owner knows an epic as an effort.

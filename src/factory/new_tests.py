@@ -1,12 +1,13 @@
 """Checks new tests. The factory decides with it, and the test writer can try it."""
 
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
 from factory.checks import find_style_problems, open_workspace, run_tests
-from factory.config import Config, InvalidConfig, load_config
+from factory.config import SETTINGS_PLACE, Config, InvalidConfig, load_config
 from factory.reports import (
     NO_TEST_FAILS,
     TestCase,
@@ -20,10 +21,12 @@ NO_TEST_WRITTEN = "No test was written"
 
 def main() -> None:
     """Check the tests in the current folder, as a help for the test writer."""
+    # Only a project with its own file is told a place. Factory's is in this folder.
+    settings = Path(os.environ.get(SETTINGS_PLACE, "factory.toml"))
     try:
         # It already runs as the agents' user. Switching to that user again would be
         # refused, and the clean-up afterwards would stop the test writer itself.
-        config = replace(load_config(Path("factory.toml")), agent_user="")
+        config = replace(load_config(settings), agent_user="")
         problems = _try_check(config, open_workspace(config, Path.cwd().name))
     # A file that isn't TOML raises a ValueError.
     except (OSError, ValueError, InvalidConfig, GitFailed) as problem:
