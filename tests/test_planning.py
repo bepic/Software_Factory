@@ -54,6 +54,7 @@ def plan(tmp_path, runner, agent, owner):
         agent_user="",
         repository=tmp_path,
         worktrees=tmp_path / "worktrees",
+        settings_file="",
     )
 
     def hold(messages, replies):

@@ -8,7 +8,7 @@ from typing import Any
 import psycopg
 
 from factory import ledger
-from factory.config import AgentSettings, Config
+from factory.config import SETTINGS_PLACE, AgentSettings, Config
 from factory.processes import (
     AgentCommand,
     Answer,
@@ -130,6 +130,8 @@ def describe_command(
     environment = environment_for_agents(config.agent_user, settings.sign_in)
     # Opencode opens the folder named here rather than the one it is started in.
     environment["PWD"] = str(directory)
+    if config.settings_file:
+        environment[SETTINGS_PLACE] = config.settings_file
     return AgentCommand(
         command=settings.command,
         directory=directory,

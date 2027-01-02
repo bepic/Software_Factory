@@ -103,6 +103,36 @@ with the same files.
 The agents, their models and their limits are in `factory.toml`, and their
 instructions are in `agents/`.
 
+### Settings of a second project
+
+A second project has a small file of its own, `project.toml`. The setting
+`FACTORY_PROJECT_SETTINGS` holds its place. Without it, only `factory.toml` counts.
+`./factory` doesn't pass this on to the container yet. The file needs all of these
+lines, and no others are allowed:
+
+```toml
+project = "Garden"
+uncounted_files = ["uv.lock", "tests/*"]
+
+[commands]
+install = ["uv", "sync", "--quiet"]
+test = ["uv", "run", "pytest", "-n", "auto", "-c", "pytest.ini", "--junitxml={report}"]
+lint = ["uv", "run", "ruff", "check", "--config", "ruff.toml"]
+check_format = ["uv", "run", "ruff", "format", "--check", "--config", "ruff.toml"]
+
+[agents.test_writer]
+can_change = ["tests/acceptance/*"]
+cannot_change = []
+
+[agents.lead]
+can_change = ["src/*", "tests/*", "docs/*", "README.md", "pyproject.toml", "uv.lock"]
+cannot_change = []
+```
+
+`cannot_change` is added to the one in `factory.toml`. The other values replace those
+in `factory.toml`, and all other settings come from there. Agents can read this file,
+so never put an address or a token in it.
+
 ### Hidden examples
 
 Give each epic three example outcomes. They stay out of the status page and out
