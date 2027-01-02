@@ -26,7 +26,7 @@ Also:
   files you wrote.
 - While you work, run only the test files you touch, always with `-n auto`, such as
   `uv run pytest -n auto tests/acceptance/test_name.py`. If you change a helper file,
-  also run the tests that use it. Run all tests at most once, and only if you need to.
+  also run the tests that use it. Never run all tests.
 - Read `verdicts` first. If your last attempt was sent back, fix what it names.
 - If `refused_tests` is there, your refused files are in your folder again. Correct
   what causes the listed problems. Don't write the files again, and leave tests that

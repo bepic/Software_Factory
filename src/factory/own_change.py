@@ -59,7 +59,7 @@ def _hash_files(folder: Path) -> dict[str, str]:
             if path.is_file() and _counts(name):
                 content = path.read_bytes()
                 blob = b"blob %d\0" % len(content) + content
-                hashes[name] = hashlib.sha1(blob).hexdigest()
+                hashes[name] = hashlib.sha1(blob, usedforsecurity=False).hexdigest()
     return hashes
 
 

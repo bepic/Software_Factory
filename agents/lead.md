@@ -20,10 +20,11 @@ While you work, run only the tests you touch and the story's locked tests, alway
 with `-n auto`, such as `uv run pytest -n auto tests/acceptance/test_name.py`.
 
 Before you answer, run `uv run ruff format` on the files you changed, then the
-linter. Then run all tests, at most once, with `uv run pytest -n auto`. That takes
-about 4 minutes, so give the command a time limit of 10 minutes. If something fails,
-fix it and run only the failed tests again. The factory runs all tests after your
-answer.
+linter. Then run the quick tests once, with
+`uv run pytest -n auto --ignore tests/acceptance`. Also run the acceptance tests of
+every page, command or rule you changed. Don't run all tests. The factory runs them
+after your answer, and GitHub runs them again. If a test fails, fix it and run only
+that test again.
 
 Answer `passed` when the linter passes and no test you ran still fails. Answer
 `ask_owner` if a locked test is wrong, or if the story can't be built without changing an approved decision. Say which one

@@ -16,6 +16,7 @@ factory-opencode = "factory.agents.opencode:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "pytest-split>=0.10",
     "pytest-xdist>=3.9.0",
     "ruff>=0.8",
 ]
