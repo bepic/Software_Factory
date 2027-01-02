@@ -95,7 +95,6 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
             describe_command(
                 step.config,
                 agent_name,
-                step.run_id,
                 step.workspace.path,
                 step.workspace.process_file,
             ),
@@ -125,11 +124,10 @@ def _run_once(step: Step, agent_name: str, task: dict[str, Any]) -> Work:
 
 
 def describe_command(
-    config: Config, name: str, run_id: int, directory: Path, process_file: Path
+    config: Config, name: str, directory: Path, process_file: Path
 ) -> AgentCommand:
     settings = config.agents[name]
     environment = environment_for_agents(config.agent_user, settings.sign_in)
-    environment["FACTORY_RUN_ID"] = str(run_id)
     # Opencode opens the folder named here rather than the one it is started in.
     environment["PWD"] = str(directory)
     return AgentCommand(

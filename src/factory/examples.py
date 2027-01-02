@@ -78,7 +78,7 @@ def _write_test(
         "refusal_reason": example["refusal_reason"],
     }
     command = describe_command(
-        config, "examiner", run_id, workspace.path, workspace.process_file
+        config, "examiner", workspace.path, workspace.process_file
     )
     try:
         answer = run_agent(command, task, parse_verdict, listen(connection, run_id))

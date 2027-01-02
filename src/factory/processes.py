@@ -27,10 +27,11 @@ COULD_NOT_START = 127
 # The status page recognizes the cost limit by these words, so they can't change.
 COST_LIMIT_REACHED = "Spent $"
 
-# These let their holder approve work or act as the runner.
+# These let their holder approve work, act as the runner or read every project's work.
 LEDGER_SECRETS = (
     "FACTORY_ADMIN_PASSWORD",
     "FACTORY_ADMIN_URL",
+    "FACTORY_AGENT_URL",
     "FACTORY_OWNER_URL",
     "FACTORY_RUNNER_URL",
 )

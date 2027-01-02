@@ -47,13 +47,13 @@ Put these three in `../software-factory.env`:
 ### What the agents can reach
 
 Agents, and the code they write, run in the `runner` container as a user with few
-rights. They can change the files of the story they work on, read the project, and
-log in to the ledger as an agent. They can use the internet. Each one also gets
-the sign-in of the tool it runs in, so code that the test writer or the lead
-starts could read your Claude token.
+rights. They can change the files of the story they work on and read the project.
+They get what they need from the ledger with their task. They can use the internet.
+Each one also gets the sign-in of the tool it runs in, so code that the test writer
+or the lead starts could read your Claude token.
 
 They can't reach your computer's files, programs on it or on your local network,
-the owner's or the runner's login, or `GH_TOKEN`. The owner's commands run in a
+any login to the ledger, or `GH_TOKEN`. The owner's commands run in a
 container of their own. `./factory check-wall` tries these as an agent and says
 what it could reach.
 

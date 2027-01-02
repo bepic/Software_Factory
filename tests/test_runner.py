@@ -365,16 +365,21 @@ def test_failing_pull_request_checks_go_back_to_the_lead(story):
     assert ("building", 1, "passed") in story.list_stages()
 
 
-def test_agents_never_see_the_owners_login(story, monkeypatch):
-    for name in ("FACTORY_OWNER_URL", "FACTORY_RUNNER_URL", "GH_TOKEN"):
+def test_agents_never_see_a_login_of_the_factory(story, monkeypatch):
+    secrets = {
+        "FACTORY_OWNER_URL",
+        "FACTORY_RUNNER_URL",
+        "FACTORY_AGENT_URL",
+        "GH_TOKEN",
+    }
+    for name in secrets:
         monkeypatch.setenv(name, "secret")
-    monkeypatch.setenv("FACTORY_AGENT_URL", "allowed")
+    # The factory that runs this test could have a run number of its own.
+    monkeypatch.delenv("FACTORY_RUN_ID", raising=False)
     story.run()
 
     environment = set(story.list_tasks("building")[0]["environment"])
-    assert {"FACTORY_AGENT_URL", "FACTORY_RUN_ID"} <= environment
-    assert environment.isdisjoint({"FACTORY_OWNER_URL", "FACTORY_RUNNER_URL"})
-    assert "GH_TOKEN" not in environment
+    assert environment.isdisjoint(secrets | {"FACTORY_RUN_ID"})
 
 
 def test_two_runners_cannot_share_a_name(story, logins):
