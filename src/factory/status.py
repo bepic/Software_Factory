@@ -63,15 +63,18 @@ def read_status(connection: psycopg.Connection) -> Status:
         queued = read_rows(connection, QUEUED)
         drift = read_rows(connection, DRIFT)
         done = read_rows(connection, DONE)
+        approved_work = read_rows(connection, APPROVED_WORK)
         stories = stopped_jobs + running + queued + drift + done
         _add_attempts(connection, stories)
         _add_places(connection, stories)
+        # A mismatch brings its own project, because it may belong to no story.
+        _add_projects(approved_work, stopped_jobs + running + queued + done)
         return Status(
             viewed_at=viewed_at,
             runner_is_on=is_runner_on(connection),
             wait=find_wait(connection),
             allowance_reports=read_rows(connection, ALLOWANCE_REPORTS),
-            approved_work=read_rows(connection, APPROVED_WORK),
+            approved_work=approved_work,
             proposals=read_rows(connection, PROPOSALS),
             examples_to_confirm=read_rows(connection, EXAMPLES_TO_CONFIRM),
             final_question=questions[0] if questions else None,
@@ -111,6 +114,13 @@ def _add_places(connection: psycopg.Connection, stories: Rows) -> None:
         story["place"] = places.get(story["story_id"])
 
 
+def _add_projects(approved_work: Rows, stories: Rows) -> None:
+    """Give each story the project to name, or None if there is only one."""
+    projects = {entry["id"]: entry["project_to_name"] for entry in approved_work}
+    for story in stories:
+        story["project_to_name"] = projects[story["story_id"]]
+
+
 ALLOWANCE_REPORTS = "select * from factory.allowance order by id"
 
 # Both amounts stay empty when no run has recorded any.
@@ -127,11 +137,17 @@ SUM_COSTS = """select sum(charged_cost_usd) as charged_usd,
 WAITED_FOR_CLAUDE = """exists (
     select from factory.limit_wait where limit_wait.run_id = run.id)"""
 
+# With only one project, its name would tell the owner nothing.
+PROJECT_TO_NAME = """case when (
+        select count(*) from factory.entity where kind = 'project'
+    ) > 1 then project.name end as project_to_name"""
+
 # Goals, efforts and stories with their newest text and parent. An entity is created
 # when it is first approved, so the order of the ids is the order of approval.
 # A queued story is blocked while it has a flag, as in DRIFT.
 APPROVED_WORK = f"""
 select entity.id, entity.kind, entity.name, version.body, project.name as project,
+    {PROJECT_TO_NAME},
     parent.to_entity_id as parent_id, story.stage, story.finished, story.merged,
     entity.id in (select story_id from factory.awaiting_final_yes) as awaits_final_yes,
     case when story.state = 'queued' and exists (
@@ -151,10 +167,12 @@ cross join lateral ({SUM_COSTS} where run.subject_id = entity.id) cost
 where entity.kind in ('goal', 'epic', 'story') order by entity.id
 """
 
-PROPOSALS = """
+PROPOSALS = f"""
 select proposal.id, proposal.kind, proposal.name, proposal.body, proposal.reason,
-    proposal.proposed_at, author.name as author, replaced.body as replaced_body
+    proposal.proposed_at, author.name as author, replaced.body as replaced_body,
+    {PROJECT_TO_NAME}
 from factory.proposal
+join factory.entity project on project.id = proposal.project_id
 join factory.entity author on author.id = proposal.proposed_by_id
 left join factory.entity_version replaced on replaced.id = proposal.replaces_version_id
 where proposal.state = 'pending' order by proposal.id
@@ -253,8 +271,9 @@ DRIFT = f"""
 select story.story_id, story.name, story.stage, story.fix_round,
     case story.state when 'queued' then 'blocked' else story.state end as state,
     flag.detail, flag.found_at, {IS_ABOUT_REPO} as is_about_repo,
-    {NEXT_TRY_AT} as next_try_at
+    {NEXT_TRY_AT} as next_try_at, {PROJECT_TO_NAME}
 from factory.drift_flag flag
+join factory.entity project on project.id = flag.project_id
 left join factory.story_state story on story.story_id = flag.story_id
 where flag.resolved_at is null order by flag.id
 """
