@@ -12,6 +12,7 @@ import psycopg
 from factory import ledger
 from factory.config import FACTORY_PROJECT, Config
 from factory.processes import PROJECT_REPOSITORY
+from factory.repository_needs import find_problems
 from factory.step import CannotContinue
 from factory.workspace import GitFailed, run_git
 
@@ -19,6 +20,8 @@ MAIN = "refs/heads/main"
 FETCHED_MAIN = "refs/remotes/origin/main"
 # A git at work holds a lock only for moments.
 SECONDS_UNTIL_LOCK_IS_OLD = 120
+# The ledger can't keep a flag with a very long text.
+MOST_CHARACTERS_FROM_GIT = 600
 
 NOT_SET = (
     f"Its address is not set. Add {PROJECT_REPOSITORY} to the project's project.env."
@@ -35,7 +38,7 @@ OTHER_REPO = (
 KNOWN_PROBLEMS = {
     r"Could not resolve|Failed to connect|Could(n't| not) connect|timed out"
     r"|Timeout was reached|Network is unreachable": (
-        "It can't be reached. Check the internet connection, then start again."
+        f"{ledger.NOT_REACHED} Check the internet connection, then start again."
     ),
     r"Authentication failed|could not read (Username|Password)": (
         "GitHub refused the token. It may be missing, expired or mistyped. Create a "
@@ -52,8 +55,17 @@ KNOWN_PROBLEMS = {
 }
 
 
+class RepositoryRefused(CannotContinue):
+    """The project's repo can't be used, for one or more reasons."""
+
+    def __init__(self, project: str, reasons: list[str]) -> None:
+        opening = f'{ledger.REPO_OPENING}{project}" {ledger.UNUSABLE}'
+        self.problems = [f"{opening} {reason}" for reason in reasons]
+        super().__init__("\n".join(self.problems))
+
+
 def fetch_project_repository(connection: psycopg.Connection, config: Config) -> bool:
-    """Bring the newest main to the work folder, or refuse the repo with a reason.
+    """Bring the newest main to the work folder, or refuse the repo with the reasons.
 
     False if the project Factory has no address, so that its code comes as before.
     """
@@ -61,29 +73,26 @@ def fetch_project_repository(connection: psycopg.Connection, config: Config) -> 
     if not address:
         if config.project == FACTORY_PROJECT:
             return False
-        raise _refusal(config, NOT_SET)
+        raise RepositoryRefused(config.project, [NOT_SET])
     # Git would store the login where agents can read it.
     if "@" in address:
-        raise _refusal(config, HAS_LOGIN)
+        raise RepositoryRefused(config.project, [HAS_LOGIN])
     try:
         # Only the runner can read a folder that is made like this.
         with tempfile.TemporaryDirectory() as folder:
             download = Path(folder)
             _download(address, download)
             first_commit = _recognize(connection, config, download)
+            if reasons := find_problems(download, MAIN):
+                raise RepositoryRefused(config.project, reasons)
             # A repo is remembered only if its code also reached the work folder.
             with connection.transaction():
                 ledger.remember_repository(connection, config.project, first_commit)
                 _update_work_folder(config.repository, download, address)
     except GitFailed as problem:
-        raise _refusal(config, _explain(problem.said, address)) from problem
+        reason = _explain(problem.said, address)
+        raise RepositoryRefused(config.project, [reason]) from problem
     return True
-
-
-def _refusal(config: Config, problem: str) -> CannotContinue:
-    return CannotContinue(
-        f'The repo of "{config.project}" can\'t be used yet. {problem}'
-    )
 
 
 def _download(address: str, folder: Path) -> None:
@@ -105,12 +114,12 @@ def _recognize(connection: psycopg.Connection, config: Config, download: Path) -
         return own
     for project, first_commit in remembered.items():
         if first_commit in commits:
-            raise _refusal(
-                config,
-                f'This is the repo of the project "{project}". Correct the address.',
+            reason = (
+                f'This is the repo of the project "{project}". Correct the address.'
             )
+            raise RepositoryRefused(config.project, [reason])
     if own:
-        raise _refusal(config, OTHER_REPO)
+        raise RepositoryRefused(config.project, [OTHER_REPO])
     return _find_first_commit(download)
 
 
@@ -162,4 +171,7 @@ def _explain(said: str, address: str) -> str:
     for words, meaning in KNOWN_PROBLEMS.items():
         if re.search(words, detail):
             return meaning
-    return f'Git said: "{detail}". Start again. If it comes back, ask Claude about it.'
+    return (
+        f'{ledger.GIT_SAID}{detail[:MOST_CHARACTERS_FROM_GIT]}". Start again. '
+        "If it comes back, ask Claude about it."
+    )

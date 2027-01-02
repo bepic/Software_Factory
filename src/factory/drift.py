@@ -1,4 +1,4 @@
-"""Compares what the ledger says about a project's stories with what git shows."""
+"""Flags where a project's stories don't match git, and why its repo can't be used."""
 
 import re
 from typing import Any
@@ -33,6 +33,16 @@ def compare_with_git(connection: psycopg.Connection, config: Config) -> None:
         if story_id not in known
     ]
     ledger.record_drift(connection, found, config.project)
+
+
+def flag_unusable_repository(
+    connection: psycopg.Connection, project: str, problems: list[str]
+) -> None:
+    """Flag why a project's repo can't be used, in place of the reasons from before."""
+    # Without the repo, nobody can tell whether the mismatches are gone.
+    found = ledger.list_mismatches(connection, project)
+    found += [{"story_id": None, "detail": problem} for problem in problems]
+    ledger.record_drift(connection, found, project)
 
 
 def _find_mismatches(

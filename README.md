@@ -133,6 +133,21 @@ cannot_change = []
 in `factory.toml`, and all other settings come from there. Agents can read this file,
 so never put an address or a token in it.
 
+### What a project's repo needs
+
+The factory checks the newest main before any agent starts. It can't add anything
+itself, so add these to main before you add a project:
+
+- a test that passes, in a file in `tests/` with a name like `test_start.py`
+- a file in `.github/workflows/` that runs the tests on `pull_request`
+- the folders `src/` and `docs/`
+- the files `STANDARDS.md`, `pyproject.toml`, `uv.lock`, `ruff.toml` and `pytest.ini`
+- a `.gitignore` with the line `__pycache__/`
+
+If something is missing, the command says what. After `./factory run`, it also stands
+under "Blocked" on the status page. Add it, then start `./factory run` again. You don't
+have to approve anything again.
+
 ### Hidden examples
 
 Give each epic three example outcomes. They stay out of the status page and out

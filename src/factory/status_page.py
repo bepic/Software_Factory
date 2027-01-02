@@ -1077,7 +1077,22 @@ def _show_example(example: dict[str, Any]) -> str:
     )
 
 
+def _show_repo_problem(flag: dict[str, Any]) -> str:
+    """Show why a project's repo can't be used, and how the factory goes on."""
+    if flag["next_try_at"]:
+        way_on = f"The next try is after {show_time(flag['next_try_at'])}."
+    else:
+        way_on = "When this is solved, start it with: <code>factory run</code>"
+    return _item(
+        "Repo",
+        f"can't be used yet, found {show_time(flag['found_at'])}",
+        f"<p>{escape(flag['detail'])}</p><p>{way_on}</p>",
+    )
+
+
 def _show_drift(flag: dict[str, Any]) -> str:
+    if flag["is_about_repo"]:
+        return _show_repo_problem(flag)
     note = f"doesn't match git, found {show_time(flag['found_at'])}"
     detail = f"<p>{escape(flag['detail'])}</p>"
     # A branch that belongs to no story has no path.

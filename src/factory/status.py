@@ -8,6 +8,8 @@ import psycopg
 
 from factory.config import FACTORY_PROJECT
 from factory.ledger import (
+    IS_ABOUT_REPO,
+    NEXT_TRY_AT,
     RUN_WAS_INTERRUPTED,
     count_interruptions,
     count_restarts,
@@ -247,10 +249,11 @@ where state.state = 'queued' and not exists (
 """
 
 # A queued job is held back while its story has a flag, so it shows as blocked.
-DRIFT = """
+DRIFT = f"""
 select story.story_id, story.name, story.stage, story.fix_round,
     case story.state when 'queued' then 'blocked' else story.state end as state,
-    flag.detail, flag.found_at
+    flag.detail, flag.found_at, {IS_ABOUT_REPO} as is_about_repo,
+    {NEXT_TRY_AT} as next_try_at
 from factory.drift_flag flag
 left join factory.story_state story on story.story_id = flag.story_id
 where flag.resolved_at is null order by flag.id

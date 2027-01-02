@@ -14,17 +14,21 @@ from factory import ledger
 from factory.checks import fetch_base
 from factory.claude_limit import describe_wait
 from factory.config import Config, InvalidConfig, load_config
+from factory.drift import flag_unusable_repository
 from factory.examples import check_examples
 from factory.ledger import NotInLedger
 from factory.migrate import LoginAddresses, UnsafeServer, set_up_ledger
 from factory.own_change import record_own_change
 from factory.planning import hold_conversation
-from factory.project_repository import fetch_project_repository
+from factory.project_repository import RepositoryRefused, fetch_project_repository
 from factory.runner import RunnerNameTaken, run_until_idle, take_runner_name
 from factory.size_answer import CHANGE_OPENING
 from factory.status_page import show_time, write_status_page
 from factory.step import CannotContinue
 from factory.step_names import STEP_NAMES
+
+# What a run exits with if the project's repo can't be used. Other errors give 1.
+REPOSITORY_REFUSED = 3
 
 
 def main() -> None:
@@ -113,7 +117,13 @@ def run_jobs(arguments: argparse.Namespace) -> None:
         ledger.find_entity(connection, "project", config.project)
         # Before the change, because a start that is refused runs no story with it.
         take_runner_name(connection, config)
-        is_fetched = fetch_project_repository(connection, config)
+        try:
+            is_fetched = fetch_project_repository(connection, config)
+        except RepositoryRefused as refusal:
+            print(refusal, file=sys.stderr)
+            flag_unusable_repository(connection, config.project, refusal.problems)
+            write_status_page(connection, config.status_page)
+            sys.exit(REPOSITORY_REFUSED)
         # After the fetch, because the name of the change is looked up in that code.
         record_own_change(connection, config, arguments.config.resolve().parent)
         done = run_until_idle(connection, config, is_fetched)
@@ -128,10 +138,15 @@ def check_work(arguments: argparse.Namespace) -> None:
             print("Already running.")
         elif wait := ledger.find_wait(owner):
             print(f"{describe_wait(wait)} until {show_time(wait['next_try_at'])}.")
-        elif work := ledger.find_work(owner, config.runner_name):
+        elif not (work := ledger.find_work(owner, config.runner_name)):
+            print("No work.")
+        elif work["is_ready"]:
             print(f"Work: {STEP_NAMES[work['stage']]} of {work['name']}")
         else:
-            print("No work.")
+            print(
+                f'Not ready: the repo of "{work["project"]}" can\'t be used yet. '
+                "The status page says why."
+            )
 
 
 def plan_work(arguments: argparse.Namespace) -> None:

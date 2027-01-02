@@ -17,6 +17,23 @@ from factory.story_parts import remove_owner_parts
 # What requeue_interrupted_jobs in the database writes on a run that it closes.
 RUN_WAS_INTERRUPTED = "The runner stopped during this run"
 
+# A flag holds a mismatch with git, or a problem with the project's repo. Only the
+# words of its text tell which, so these can't change.
+REPO_OPENING = 'The repo of "'
+UNUSABLE = "can't be used yet."
+NOT_REACHED = "It can't be reached."
+GIT_SAID = 'Git said: "'
+# Parts of queries that call the table of flags "flag".
+IS_ABOUT_REPO = (
+    f"(flag.story_id is null and starts_with(flag.detail, $${REPO_OPENING}$$))"
+)
+# Empty for a mismatch, and for a problem that doesn't go away by itself.
+NEXT_TRY_AT = (
+    f"(case when {IS_ABOUT_REPO} "
+    f"and flag.detail ~ $${UNUSABLE} ({NOT_REACHED}|{GIT_SAID})$$ "
+    "then flag.last_found_at + interval '30 minutes' end)"
+)
+
 
 class NotInLedger(Exception):
     """The ledger has nothing by that id or name."""
@@ -479,18 +496,26 @@ def read_interruptions(connection: psycopg.Connection, job_id: int) -> Interrupt
 
 
 def find_work(connection: psycopg.Connection, claimed_by: str) -> dict[str, Any] | None:
-    """Return the stage and story that a runner with this name would do first."""
+    """Return the stage and story that a runner with this name would do first.
+
+    Work of a project whose repo can't be used comes last, and isn't ready.
+    """
     rows = read_rows(
         connection,
-        "select job.stage, story.name from factory.job "
+        "select job.stage, story.name, project.name as project, not exists ("
+        "select from factory.drift_flag flag "
+        "where flag.project_id = project.id and flag.resolved_at is null "
+        f"and {IS_ABOUT_REPO} and coalesce({NEXT_TRY_AT} > now(), true)) as is_ready "
+        "from factory.job "
         "join factory.entity story on story.id = job.story_id "
+        "join factory.entity project on project.id = story.project_id "
         "where (job.state = 'claimed' and job.claimed_by = %s) "
         "or (job.state = 'queued' "
         "and job.story_id not in (select story_id from factory.held_back_story) and ("
         f"exists ({_list_requeuings('job.id')}) or not exists ("
         "select from factory.drift_flag flag "
         "where flag.story_id = job.story_id and flag.resolved_at is null))) "
-        "order by job.id limit 1",
+        "order by is_ready desc, job.id limit 1",
         [claimed_by],
     )
     return rows[0] if rows else None
@@ -623,6 +648,20 @@ def list_reviews(connection: psycopg.Connection, story_id: int) -> list[dict[str
         # Without a run it is an owner's answer, or the handover of their change.
         "and verdict.run_id is not null order by verdict.id desc",
         [story_id],
+    )
+
+
+def list_mismatches(
+    connection: psycopg.Connection, project: str
+) -> list[dict[str, Any]]:
+    """List the open mismatches between git and the stories of a project."""
+    return read_rows(
+        connection,
+        "select flag.story_id, flag.detail from factory.drift_flag flag "
+        "join factory.entity project on project.id = flag.project_id "
+        "where project.name = %s and flag.resolved_at is null "
+        f"and not {IS_ABOUT_REPO} order by flag.id",
+        [project],
     )
 
 
