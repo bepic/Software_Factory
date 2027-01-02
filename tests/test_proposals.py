@@ -97,7 +97,7 @@ def test_sources_and_parent_become_links(owner, person_id):
     source = ledger.approve_proposal(
         owner, ledger.propose_as_person(owner, person_id, decision("Python")), person_id
     )
-    project_id = ledger.register_entity(owner, "project", "Factory")
+    project_id = ledger.find_entity(owner, "project", "Factory")
     linter = Draft(
         "decision",
         "Linter",
@@ -119,7 +119,7 @@ def test_sources_and_parent_become_links(owner, person_id):
 
 
 def test_a_change_without_a_parent_keeps_the_old_parent(owner, person_id):
-    project_id = ledger.register_entity(owner, "project", "Factory")
+    project_id = ledger.find_entity(owner, "project", "Factory")
     for draft in (decision("Python", part_of_id=project_id), decision("Go")):
         latest = ledger.approve_proposal(
             owner, ledger.propose_as_person(owner, person_id, draft), person_id
