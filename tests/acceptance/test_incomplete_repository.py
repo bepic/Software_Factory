@@ -228,7 +228,7 @@ def test_each_problem_counts_and_factory_goes_on(factory, garden, logins):
 
     entries = list_entries(garden)
     assert [entry.words for entry in entries] == word(NO_CHECKS, NO_STANDARDS)
-    mismatch = rf"Git · doesn't match git, found {TIME} {STRAY}"
+    mismatch = rf"Git · doesn't match git, found {TIME}, in Factory {STRAY}"
     assert re.search(mismatch, read_blocked(garden)), "Factory's own mismatch is gone"
     assert "3 things are blocked." in read_page(garden)
 
