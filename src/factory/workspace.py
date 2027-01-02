@@ -19,10 +19,16 @@ GIT = [
     *("-c", "user.name=Software factory"),
     *("-c", "user.email=factory@localhost"),
 ]
+# Git must not wait for a login to be typed, and its words are compared in English.
+GIT_ENVIRONMENT = {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
 
 
 class GitFailed(Exception):
     """A git command failed."""
+
+    def __init__(self, command: str, said: str) -> None:
+        super().__init__(f"{command}: {said}")
+        self.said = said
 
 
 class LeftBranch(Exception):
@@ -267,7 +273,9 @@ def run_git(
     result = subprocess.run(
         [*GIT, *arguments],
         cwd=directory,
-        env=os.environ | ({"GIT_INDEX_FILE": str(index)} if index else {}),
+        env=os.environ
+        | GIT_ENVIRONMENT
+        | ({"GIT_INDEX_FILE": str(index)} if index else {}),
         input=given,
         capture_output=True,
         encoding="utf-8",
@@ -275,7 +283,7 @@ def run_git(
         check=False,
     )
     if result.returncode != 0:
-        raise GitFailed(f"git {' '.join(arguments)}: {result.stderr.strip()}")
+        raise GitFailed(f"git {' '.join(arguments)}", result.stderr.strip())
     return result.stdout
 
 

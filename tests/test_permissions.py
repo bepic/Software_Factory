@@ -33,6 +33,7 @@ ALLOWED = {
         "record_result",
         "record_tool_call",
         "record_usage",
+        "remember_repository",
         "requeue_interrupted_jobs",
         "start_run",
         "store_example_test",
@@ -120,6 +121,7 @@ def test_setting_up_twice_applies_nothing_new(test_ledger):
         "0012_project.sql",
         "0013_own_project.sql",
         "0014_planning_and_final_yes.sql",
+        "0015_project_repository.sql",
     ]
     assert second == []
 
