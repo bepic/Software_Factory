@@ -55,7 +55,8 @@ NO_MAIN = (
 OF_ANOTHER_PROJECT = 'This is the repo of the project "Factory". Correct the address.'
 NOT_FROM_BEFORE = (
     "This is another repo than before, or its history was rewritten. Correct the "
-    "address. A project can't move to another repo yet."
+    "address. If you want the new one, forget the old one with: "
+    'factory forget-repo "{project}"'
 )
 GIT_SAID = r'Git said: "(.+)"\. Start again\. If it comes back, ask Claude about it\.'
 TOKEN = "ghp_Secret"
@@ -245,7 +246,7 @@ def test_another_repo_than_before_is_refused(request, project, what):
         publish(other, "New history", {}, start=None)
     queue_work(place)
 
-    assert refuse(place) == word(NOT_FROM_BEFORE, project)
+    assert refuse(place) == word(NOT_FROM_BEFORE.format(project=project), project)
 
     place.address = good
     place.start_well()

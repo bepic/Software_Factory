@@ -21,6 +21,9 @@ def compare_with_git(connection: psycopg.Connection, config: Config) -> None:
         # A job in progress is ahead of the ledger until it is recorded.
         if story["in_progress"] or story["commit_sha"] is None:
             continue
+        # Git here only has the repo that the project uses now.
+        if story["is_in_forgotten_repo"]:
+            continue
         branch_commit = branches.get(story["story_id"])
         found += [
             {"story_id": story["story_id"], "detail": detail}

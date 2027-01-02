@@ -422,15 +422,34 @@ def list_first_commits(connection: psycopg.Connection) -> dict[str, str]:
     """Return the first commit of each project's repo, as far as it is remembered."""
     rows = connection.execute(
         "select project.name, first_commit from factory.project_repository known "
-        "join factory.entity project on project.id = known.project_id"
+        "join factory.entity project on project.id = known.project_id "
+        "where known.forgotten_at is null"
     ).fetchall()
     return dict(rows)
+
+
+def has_only_forgotten_repositories(
+    connection: psycopg.Connection, project: str
+) -> bool:
+    """Say whether a project had a repo, but has none now."""
+    query = (
+        "select count(*) > 0 and bool_and(known.forgotten_at is not null) "
+        "from factory.project_repository known "
+        "join factory.entity project on project.id = known.project_id "
+        "where project.name = %s"
+    )
+    return connection.execute(query, [project]).fetchone()[0]
 
 
 def remember_repository(
     connection: psycopg.Connection, project: str, first_commit: str
 ) -> None:
     _call(connection, "remember_repository", project=project, first_commit=first_commit)
+
+
+def forget_repository(connection: psycopg.Connection, project: str) -> None:
+    """Untie a project from its repo, which stays in the ledger as a forgotten one."""
+    _call(connection, "forget_repository", project=project)
 
 
 def requeue_interrupted_jobs(
@@ -628,7 +647,13 @@ def list_story_states(
         "state.stage in ('merging', 'architecture_record') as merging, "
         # A queued job has only been claimed before if it was put back.
         "state.state = 'claimed' or (state.state = 'queued' and "
-        f"exists ({_list_requeuings('state.job_id')})) as in_progress "
+        f"exists ({_list_requeuings('state.job_id')})) as in_progress, "
+        # No repo is forgotten while a story is unfinished.
+        "exists (select from factory.project_repository known "
+        " where known.project_id = project.id and known.forgotten_at > "
+        " (select max(event.happened_at) from factory.job_event event "
+        "  join factory.job on job.id = event.job_id "
+        "  where job.story_id = state.story_id)) as is_in_forgotten_repo "
         "from factory.story_state state "
         "join factory.entity story on story.id = state.story_id "
         "join factory.entity project on project.id = story.project_id "
