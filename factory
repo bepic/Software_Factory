@@ -1,14 +1,19 @@
 #!/bin/sh
 # Runs a factory command in its container, such as ./factory status
 #
-# Commands that start agents run in the runner container. All others need the
-# owner's login, so they run in a container that no agent is ever in.
+# Commands that start agents run in the container of their project. That is Factory,
+# unless you name another one: ./factory --project "NAME" plan "NAME". All other
+# commands need the owner's login, so they run in a container that no agent is ever in.
 set -eu
 cd "$(dirname "$0")"
 secrets=${FACTORY_SECRETS:-../software-factory.env}
+projects=${FACTORY_PROJECTS:-../software-factory-projects}
 progress=quiet
-# Docker would prefer these over the file, and your own may allow far more.
+# What a start gives when a repo isn't ready. The status page says what is missing.
+NOT_READY=3
+# Docker would prefer these over the files, and your own may allow far more.
 unset GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENCODE_AUTH_CONTENT
+unset FACTORY_PROJECT_REPOSITORY FACTORY_PROJECT_FOLDER FACTORY_PROJECT_TOML
 # The status page shows this computer's time. The link ends in a zone's name.
 zone=$(readlink /etc/localtime || true)
 export TZ="${TZ:-${zone#*zoneinfo/}}"
@@ -17,20 +22,100 @@ compose() {
     docker compose --progress "$progress" --env-file "$secrets" "$@"
 }
 
+start_in() {
+    service=$1
+    shift
+    # Without a terminal there is nobody to type, but there can still be input.
+    if [ -t 0 ]; then
+        compose run --rm --quiet-pull "$service" "$@"
+    else
+        compose run --rm --quiet-pull --no-TTY "$service" "$@"
+    fi
+}
+
+# The parentheses keep one project's settings from reaching the next.
+in_project() (
+    name=$1
+    shift
+    [ "$name" != Factory ] || { start_in runner "$@"; exit; }
+    folder=$projects/$name
+    if [ ! -f "$folder/project.env" ]; then
+        echo "There is no project \"$name\" here. Add it with: ./factory add-project \"$name\"" >&2
+        exit 1
+    fi
+    FACTORY_PROJECT_FOLDER=$(cd "$folder" && pwd)
+    FACTORY_PROJECT_TOML=$(cat "$folder/project.toml")
+    # Docker allows no spaces in the names of the folders that it keeps.
+    FACTORY_PROJECT_CODE=$(printf %s "$name" | git hash-object --stdin)
+    export FACTORY_PROJECT_FOLDER FACTORY_PROJECT_TOML FACTORY_PROJECT_CODE
+    start_in project "$@"
+)
+
+# Runs a command for Factory, and then for every other project by name.
+in_every_project() {
+    worst=0
+    for folder in Factory "$projects"/*/; do
+        [ "$folder" = Factory ] || [ -f "$folder/project.env" ] || continue
+        name=$(basename "$folder")
+        code=0
+        in_project "$name" "$@" || code=$?
+        if [ "$code" -ne 0 ] && { [ "$1" != run ] || [ "$code" -ne "$NOT_READY" ]; }; then
+            echo "That was the project \"$name\"." >&2
+            worst=1
+        fi
+        # A Claude limit counts for all projects, so the others would only meet it too.
+        if [ "$1" = run ]; then
+            case "$(start_in owner check-work)" in "Waiting"*) break ;; esac
+        fi
+    done
+    return "$worst"
+}
+
+add_project() {
+    name=$1
+    folder=$projects/$name
+    if [ -e "$folder/project.env" ]; then
+        echo "There is already a folder for \"$name\" in $projects." >&2
+        exit 1
+    fi
+    printf 'The address of its repo, such as https://github.com/name/repo: '
+    read -r address
+    printf 'Its GitHub token, which is not shown while you type: '
+    [ ! -t 0 ] || { trap 'stty echo' EXIT; stty -echo; }
+    read -r token || true
+    [ ! -t 0 ] || stty echo
+    echo
+    compose run --rm --quiet-pull $([ -t 0 ] || echo --no-TTY) \
+        --env "FACTORY_PROJECT_REPOSITORY=$address" owner add-project "$name"
+    mkdir -p "$folder"
+    # Closed to everybody else before the token is in it.
+    (umask 077 && printf 'FACTORY_PROJECT_REPOSITORY=%s\nGH_TOKEN=%s\n' "$address" "$token" \
+        > "$folder/project.env")
+    quoted=$(printf %s "$name" | sed 's/[\\"]/\\&/g')
+    { printf 'project = "%s"\n' "$quoted"; cat container/project.example.toml; } \
+        > "$folder/project.toml"
+}
+
+project=
+if [ "${1:-}" = --project ]; then
+    project=${2:?Name the project after --project}
+    shift 2
+fi
+
 case "${1:-}" in
 start)
     progress=auto
     compose up --detach --wait --build
-    exit
     ;;
-stop)
-    compose stop
-    exit
+stop) compose stop ;;
+add-project) add_project "${2:?Name the project}" ;;
+run | check-wall)
+    if [ -n "$project" ]; then
+        in_project "$project" "$@"
+    else
+        in_every_project "$@"
+    fi
     ;;
-run | plan | check-examples | check-wall) service=runner ;;
-*) service=owner ;;
+plan | check-examples) in_project "${project:-Factory}" "$@" ;;
+*) start_in owner "$@" ;;
 esac
-# Without a terminal there is nobody to type, but there can still be input.
-[ -t 0 ] || service="--no-TTY $service"
-# shellcheck disable=SC2086
-compose run --rm --quiet-pull $service "$@"

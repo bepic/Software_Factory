@@ -41,5 +41,19 @@ jobs:
       - run: ./factory register person CI
       - run: ./factory status
       - run: curl --fail --silent http://127.0.0.1:8300 | grep "Factory status"
+      # Names the project, so that a repo that isn't ready fails this.
+      - run: ./factory --project "Factory" run
+      - run: printf '%s\n' "$ADDRESS" "$TOKEN" yes | ./factory add-project "Garden"
+        env:
+          ADDRESS: https://github.com/bepic/software_factory.git
+          TOKEN: ${{ github.token }}
       - run: ./factory check-wall
+      - name: A project can't use the repo of another one
+        run: |
+          code=0
+          ./factory --project "Garden" run > garden.txt 2>&1 || code=$?
+          cat garden.txt
+          test "$code" -eq 3
+          grep 'This is the repo of the project "Factory"' garden.txt
+      # Goes on after the refusal, because the page shows it.
       - run: ./factory run

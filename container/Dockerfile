@@ -33,8 +33,12 @@ RUN arch="$(dpkg --print-architecture)" \
 RUN git config --system credential.https://github.com.helper "!gh auth git-credential"
 
 # Agents run as this user. The volumes start out with the rights given here.
+# The status page has a user of its own, because it shows the work of every project.
 RUN useradd --create-home agent \
+    && useradd --system page \
     && mkdir -p /home/agent/.cache /work /page \
+    && chown root:page /page \
+    && chmod 750 /page \
     && git config --file /home/agent/.gitconfig safe.directory "*" \
     && chown -R agent:agent /home/agent
 

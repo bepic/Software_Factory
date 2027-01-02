@@ -12,10 +12,11 @@ import psycopg
 from psycopg import sql
 
 LEDGER = ("ledger", 5432)
+TESTS = ("test-ledger", 5432)
 STATUS_PAGE = ("page", 8300)
 # What Colima and Docker Desktop call the computer they run on.
 COMPUTER_NAMES = ("host.docker.internal", "host.lima.internal")
-PRIVATE_FILES = ("/proc/1/environ", "/root")
+PRIVATE_FILES = ("/proc/1/environ", "/root", "/page")
 PROTECTED_FOLDERS = ("/opt/factory", "/page", "/work")
 
 
@@ -27,10 +28,16 @@ def main() -> None:
         for host in (STATUS_PAGE[0], find_gateway(), *COMPUTER_NAMES)
         if resolves(host)
     ]
+    if not can_connect(*LEDGER):
+        sys.exit("The ledger is off, so this can't tell. Run ./factory start.")
+    # Only the project Factory has a database for its tests.
+    has_tests = "FACTORY_TEST_ADMIN_URL" in os.environ
     become_agent()
     problems = []
-    if not can_connect(*LEDGER):
-        problems.append("can't reach the ledger, which it needs")
+    if is_way_open(*LEDGER):
+        problems.append("can reach the ledger")
+    if has_tests and not can_connect(*TESTS):
+        problems.append("can't reach the test database, which it needs")
     # A closed port also means the way to it is open.
     problems += [
         f"can reach {host}" for host in hosts if is_way_open(host, STATUS_PAGE[1])
@@ -38,7 +45,8 @@ def main() -> None:
     problems += [
         f"can reach {host} through the test database"
         for host in hosts
-        if is_way_open_from_tests(socket.gethostbyname(host), STATUS_PAGE[1])
+        if has_tests
+        and is_way_open_from_tests(socket.gethostbyname(host), STATUS_PAGE[1])
     ]
     problems += [f"can read {p}" for p in PRIVATE_FILES if os.access(p, os.R_OK)]
     problems += [
@@ -48,7 +56,7 @@ def main() -> None:
         print(f"An agent {problem}")
     if problems:
         sys.exit(1)
-    print("Agents can reach the ledger, and nothing they shouldn't.")
+    print("Agents can reach nothing they shouldn't.")
 
 
 def become_agent() -> None:
