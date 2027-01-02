@@ -13,6 +13,7 @@ from factory.drift import compare_with_git
 from factory.interruptions import MOST_INTERRUPTIONS, describe_giving_up
 from factory.ledger import Result
 from factory.processes import UnusableAnswer, stop_leftover_agent
+from factory.project_repository import fetch_project_repository
 from factory.stages import STAGES, answer_rejected_run
 from factory.status_page import write_status_page
 from factory.step import (
@@ -46,7 +47,7 @@ def run_until_idle(
     ledger.requeue_interrupted_jobs(connection, config.runner_name, config.project)
     write_status_page(connection, config.status_page)
     done = 0
-    while (job_id := _claim_job(connection, config)) is not None:
+    while (job_id := _claim_next_job(connection, config, is_fetched)) is not None:
         write_status_page(connection, config.status_page)
         try:
             done += do_job(connection, config, job_id)
@@ -57,6 +58,21 @@ def run_until_idle(
             break
         write_status_page(connection, config.status_page)
     return done
+
+
+def _claim_next_job(
+    connection: psycopg.Connection, config: Config, is_fetched: bool
+) -> int | None:
+    """Claim the next job, with the newest main if its story has not begun."""
+    # A refused repo undoes the claim, so that it never counts as an interruption.
+    with connection.transaction():
+        job_id = _claim_job(connection, config)
+        if is_fetched and job_id is not None:
+            context = ledger.read_job_context(connection, job_id)
+            # Every result is recorded with a commit, also a question or a block.
+            if context["commit_sha"] is None:
+                fetch_project_repository(connection, config, into_work_folder=False)
+    return job_id
 
 
 def _claim_job(
@@ -83,7 +99,9 @@ def take_runner_name(connection: psycopg.Connection, config: Config) -> None:
         )
     for process_file in config.worktrees.glob("*.agent.json"):
         stop_leftover_agent(process_file, config.agent_user)
-    remove_leftover_locks(config.repository)
+    # The fetch of a planner at work would break without its locks.
+    with ledger.take_fetch_turn(connection, config.project):
+        remove_leftover_locks(config.repository)
 
 
 def do_job(connection: psycopg.Connection, config: Config, job_id: int) -> bool:

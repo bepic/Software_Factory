@@ -210,7 +210,9 @@ def merge(step: Step) -> Result:
     repository, base_ref = step.config.repository, step.config.base_ref
     # A runner killed right after merging comes back here with nothing to do.
     if not contains_commit(repository, base_ref, step.start_commit):
-        merged = _run_github(step, step.config.commands.merge)
+        # The command also fetches, and could fail if a planner's fetch came between.
+        with ledger.take_fetch_turn(step.connection, step.config.project):
+            merged = _run_github(step, step.config.commands.merge)
         if merged.exit_code != 0:
             raise CannotContinue(f"Merging failed: {merged.output}")
         if not contains_commit(repository, base_ref, step.start_commit):

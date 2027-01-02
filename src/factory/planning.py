@@ -1,6 +1,6 @@
 """A conversation with the planner that ends in proposals for the owner."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,10 +11,17 @@ from factory.agent_runs import describe_command, listen
 from factory.config import Config
 from factory.ledger import Draft, NotInLedger
 from factory.processes import LimitReached, UnusableAnswer, run_agent
+from factory.project_repository import RepositoryRefused
 from factory.story_parts import find_unusable_parts
+from factory.workspace import find_commit, list_changed_files
 
 PLANNED_KINDS = ("goal", "epic", "story")
 DRAFT_FIELDS = {"kind", "name", "reason", "body", "part_of", "built_on"}
+CODE_CHANGED = (
+    "The code in your folder changed since your last turn. These files are different "
+    "now. Read them again before you rely on them."
+)
+NOT_GIVEN = "The planner didn't get your message. Send it again when this is solved."
 
 
 @dataclass(frozen=True)
@@ -33,8 +40,12 @@ def hold_conversation(
     workstream: str,
     ask: Callable[[], str | None],
     show: Callable[[str], None],
+    fetch: Callable[[], bool] = lambda: False,
 ) -> None:
-    """Pass messages between the owner and the planner until the owner stops."""
+    """Pass messages between the owner and the planner until the owner stops.
+
+    Before each one, fetch brings the newest main, or returns False if it doesn't.
+    """
     project = ledger.find_project_of(runner, "workstream", workstream)
     run_id = _start_run(runner, config, workstream)
     process_file = config.worktrees / f"planning-{run_id}.json"
@@ -48,9 +59,9 @@ def hold_conversation(
     }
     is_waiting = True
     try:
-        while (message := ask()) is not None:
+        for message in _read_messages(config, ask, show, fetch):
             is_waiting = False
-            task["message"] = message
+            task |= message
             plan = run_agent(command, task, parse_plan, listen(runner, run_id))
             show(plan.say)
             results = [
@@ -86,6 +97,30 @@ def _start_run(runner: psycopg.Connection, config: Config, workstream: str) -> i
         model=settings.model,
         billing=settings.billing,
     )
+
+
+def _read_messages(
+    config: Config,
+    ask: Callable[[], str | None],
+    show: Callable[[str], None],
+    fetch: Callable[[], bool],
+) -> Iterator[dict[str, Any]]:
+    """Give each message for the planner's task, with the files that changed."""
+    known_commit = None
+    while (message := ask()) is not None:
+        try:
+            # Not the stored main, which a run can make newer than the files here.
+            commit = find_commit(config.repository, "HEAD") if fetch() else None
+        except RepositoryRefused as refusal:
+            show(f"{refusal}\n{NOT_GIVEN}")
+            continue
+        given: dict[str, Any] = {"message": message}
+        if known_commit and commit:
+            files = list_changed_files(config.repository, known_commit, commit)
+            if files:
+                given["changed_files"] = {"about": CODE_CHANGED, "files": files}
+        known_commit = commit
+        yield given
 
 
 def _record_stop(
