@@ -21,10 +21,8 @@ from second_project import (
     Garden,
     add_story_to,
     name_project,
-    propose_for,
     start_factory,
 )
-from story_rows import approve_row
 from test_row_order import (
     ALL_PASSED,
     MULTIPLY,
@@ -137,10 +135,18 @@ def test_an_interrupted_step_waits_for_a_start_of_its_project(factory, garden, l
     assert list_story_stages(factory, "Near story") == ALL_PASSED
 
 
-def test_a_row_keeps_its_order_in_the_second_project(factory, garden, logins):
+def test_a_row_keeps_its_order_in_the_second_project(
+    factory, garden, logins, test_ledger
+):
     """In Garden, a row is mixed up, or an interrupted step isn't continued."""
-    second, first = (propose_for(factory, "Garden", name) for name in ("B", "A"))
-    approve_row(garden, logins, first, second)
+    second, first = (add_story_to(factory, "Garden", name) for name in ("B", "A"))
+    # The command takes only rows of Factory for now, so the admin adds this one.
+    with psycopg.connect(test_ledger.admin_address) as admin:
+        admin.execute(
+            "insert into factory.row_place (story_id, row_number, position) "
+            "values (%s, 1, 1), (%s, 1, 2)",
+            [first, second],
+        )
     both = {"write": {"src/calculator.py": f"{ADD}\n\n{MULTIPLY}"}}
     garden.write_script(
         test_writing=TWO_TESTS, building=[STILL_BUSY, GARDEN_CODE, both]
